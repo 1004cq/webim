@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
   <meta name="referrer" content="no-referrer">
   <title>webim · 私密直连</title>
   <script>
@@ -35,6 +35,25 @@
     window.setEnglish = en => {
       applyLanguage(en)
       try { localStorage.setItem('webim.language', root.lang) } catch {}
+    }
+
+    // Safari can shrink only the visual viewport while the keyboard is open.
+    const viewport = window.visualViewport
+    function fitChat() {
+      if (viewport.scale !== 1) return
+      const height = viewport.height + 'px'
+      const resized = root.style.getPropertyValue('--visible-height') !== height
+      root.style.setProperty('--visible-height', height)
+      root.style.setProperty('--visible-top', viewport.offsetTop + 'px')
+      if (resized && document.activeElement?.id === 'draft') {
+        const log = document.getElementById('messages')
+        requestAnimationFrame(() => { log.scrollTop = log.scrollHeight })
+      }
+    }
+    if (viewport) {
+      viewport.addEventListener('resize', fitChat)
+      viewport.addEventListener('scroll', fitChat)
+      fitChat()
     }
   </script>
   <link data-trunk rel="icon" href="src/favicon.svg">

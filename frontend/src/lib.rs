@@ -123,6 +123,7 @@ fn App() -> impl IntoView {
             <div class="tools">
                 <button class="plain language" on:click=toggle_language
                     title=tr("Switch to English", "切换至中文") aria-label=tr("Switch to English", "切换至中文")>
+                    <Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-5.5 5-5.5 15 0 20 5.5-5 5.5-15 0-20Z"/>
                     {tr("EN", "中文")}
                 </button>
                 <div class="themes" role="group" aria-label=tr("外观模式", "Appearance")>
@@ -136,10 +137,10 @@ fn App() -> impl IntoView {
                         <Icon path="M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 17v4M8 21h8"/>
                     </button>
                 </div>
-            <button class="plain help" aria-label=tr("使用说明", "Help") on:click=move |_| {let _ = help.get().unwrap().show_modal();}>
-                <Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2Q12 12 12 14M12 17v.1"/>
-                {tr("使用说明", "Help")}
-            </button>
+                <button class="plain help" aria-label=tr("使用说明", "Help") on:click=move |_| {let _ = help.get().unwrap().show_modal();}>
+                    <Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2Q12 12 12 14M12 17v.1"/>
+                    {tr("使用说明", "Help")}
+                </button>
             </div>
         </header>
         <main>
@@ -150,52 +151,80 @@ fn App() -> impl IntoView {
                     <p>{tr("无需注册，开启点对点加密聊天", "Peer-to-peer chat. No account needed.")}</p>
                 </div>
                 <div class="actions">
-                    <div hidden=move || phase.get() != "idle">
-                        <h2>{tr("建立连接", "Connect")}</h2>
-                        <p>{tr("创建连接码，或使用对方的连接码加入。", "Create a code or enter one to join a chat.")}</p>
-                        <button class="primary" on:click=move |_| start(String::new())>
-                            <Icon path="M5 12h14M12 5v14"/>{tr("创建连接码", "Create a code")}
-                        </button>
+                    <div class="choices" hidden=move || phase.get() != "idle">
+                        <div class="choice">
+                            <h2><Icon path="M13 8a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1m0-3a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/>
+                                {tr("发起聊天", "Start a chat")}</h2>
+                            <p>{tr("生成一次性连接码，分享给对方。", "Share a one-time code with your contact.")}</p>
+                            <button class="primary" on:click=move |_| start(String::new())>
+                                <Icon path="M5 12h14M12 5v14"/>{tr("创建连接码", "Create a code")}
+                            </button>
+                        </div>
                         <div class="divider">{tr("或", "or")}</div>
-                        <form on:submit=join>
-                            <input aria-label=tr("连接码", "Connection code") autocomplete="off" placeholder=tr("输入 8 位连接码", "8-character code") maxlength="12"
-                                prop:value=code on:input=move |ev| {set_code.set(event_target_value(&ev));set_error.set(String::new());}/>
-                            <button class="outline">{tr("加入", "Join")}<Icon path=ARROW/></button>
-                        </form>
+                        <div class="choice">
+                            <h2><Icon path="M14 3h5q2 0 2 2v14q0 2-2 2h-5M3 12h13m-5-5 5 5-5 5"/>
+                                {tr("加入聊天", "Join a chat")}</h2>
+                            <p>{tr("输入对方分享的 8 位连接码。", "Enter the 8-character code you received.")}</p>
+                            <form on:submit=join>
+                                <input aria-label=tr("连接码", "Connection code") autocomplete="off" spellcheck="false"
+                                    placeholder=tr("输入连接码", "Enter code") maxlength="12" enterkeyhint="go"
+                                    prop:value=code on:input=move |ev| {set_code.set(event_target_value(&ev));set_error.set(String::new());}/>
+                                <button class="outline">{tr("加入", "Join")}<Icon path=ARROW/></button>
+                            </form>
+                        </div>
                     </div>
-                    <div hidden=move || matches!(phase.get().as_str(),"idle"|"ready")>
-                        <h2>{move || if waiting() {lang.get().choose("等待对方加入","Waiting for a peer")} else {lang.get().choose("正在建立连接","Connecting…")}}</h2>
+                    <div class="waiting" hidden=move || matches!(phase.get().as_str(),"idle"|"ready")>
+                        <h2 role="status">{move || if waiting() {lang.get().choose("等待对方加入","Waiting for a peer")} else {lang.get().choose("正在建立连接","Connecting…")}}</h2>
                         <p>{move || if waiting() {lang.get().choose("请通过可信渠道将连接码发给对方。","Share this code through a trusted channel.").to_owned()} else {lang.get().status(&info.get())}}</p>
                         <div hidden=move || !waiting()>
-                            <button class="ticket" on:click=move |_| copy(&info.get_untracked())>
+                            <button class="ticket" title=tr("复制连接码", "Copy code") on:click=move |_| copy(&info.get_untracked())>
                                 <strong>{info}</strong><Icon path="M9 9h12v12H9zM15 5V3H3v12h2"/>
                             </button>
-                            <p class="timer">{move || lang.get().status(&timer.get())}</p>
+                            <p class="timer"><Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/>
+                                {move || lang.get().status(&timer.get())}</p>
                         </div>
-                        <button class="outline cancel" on:click=cancel>{tr("取消连接", "Cancel")}</button>
+                        <button class="plain cancel" on:click=cancel>{tr("取消连接", "Cancel")}</button>
                     </div>
                     <p class="error" role="alert">{move || lang.get().status(&error.get())}</p>
                 </div>
             </section>
             <section class="chat" hidden=move || !chatting()>
                 <div class="chat-head">
-                    <div><b><Icon path=LOCK/>{tr("已加密连接", "Encrypted chat")}</b><small>{tr("请与对方核对安全码 ", "Compare safety codes: ")}<strong>{info}</strong></small></div>
-                    <button class="outline" on:click=cancel>{tr("断开连接", "Disconnect")}</button>
+                    <div class="identity">
+                        <b><Icon path=LOCK/>{tr("已加密连接", "Encrypted chat")}</b>
+                        <small>{tr("请与对方核对安全码 ", "Compare safety codes: ")}<strong>{info}</strong></small>
+                    </div>
+                    <button class="outline" on:click=cancel>
+                        <Icon path="M12 2v10M6 5a9 9 0 1 0 12 0"/>{tr("断开连接", "Disconnect")}
+                    </button>
                 </div>
                 <div id="messages" data-empty=tr("通道已就绪，发送第一条消息吧", "Connected. Send your first message.") role="log" aria-label=tr("消息", "Messages")></div>
-                <div class="feedback" aria-live="polite"><span>{move || lang.get().status(&upload.get())}</span><span>{move || lang.get().status(&download.get())}</span><span>{move || lang.get().status(&error.get())}</span></div>
+                <div class="feedback" aria-live="polite">
+                    {[upload, download].into_iter().map(|state| view! {
+                        <label hidden=move || state.get().is_empty()>
+                            {move || lang.get().status(&state.get())}
+                            <progress max="100" value=move || state.get().split_once(':')
+                                .and_then(|(_, n)| n.strip_suffix('%').map(str::to_owned))></progress>
+                        </label>
+                    }).collect_view()}
+                    <span role="alert">{move || lang.get().status(&error.get())}</span>
+                </div>
                 <form class="compose" on:submit=move |ev| { ev.prevent_default(); send_text(); }>
                     <label class="attach" title=tr("发送文件", "Send a file")>
                         <Icon path="M21 11 11 21A6 6 0 0 1 3 12L14 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3L16 6"/>
                         <input id="attachment" type="file" aria-label=tr("发送文件", "Send a file") on:change=move |_| send_file()
                             disabled=move || !upload.get().is_empty()/>
                     </label>
-                    <input id="draft" autocomplete="off" aria-label=tr("消息", "Messages") placeholder=tr("输入消息或链接", "Message or link") maxlength="4000"/>
-                    <button aria-label=tr("发送", "Send")><Icon path=ARROW/></button>
+                    <input id="draft" enterkeyhint="send" autocomplete="off" aria-label=tr("消息", "Messages") placeholder=tr("输入消息或链接", "Message or link") maxlength="4000"/>
+                    <button aria-label=tr("发送", "Send")><Icon path="M12 20V4m-7 7 7-7 7 7"/></button>
                 </form>
             </section>
         </main>
-        <footer><Icon path=LOCK/>{tr("端到端加密", "End-to-end encrypted")}<i/>{tr("一次性连接码", "One-time codes")}<i/>{tr("无云端记录", "No cloud history")}</footer>
+        <footer>
+            <span><Icon path=LOCK/>{tr("端到端加密", "End-to-end encrypted")}</span>
+            <span><Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/>{tr("一次性连接码", "One-time codes")}</span>
+            <span><Icon path="M3 3l18 18M6 8a5 5 0 0 0 1 10h10M9 5a7 7 0 0 1 10 6 4 4 0 0 1 2 5"/>{tr("无云端记录", "No cloud history")}</span>
+        </footer>
         <dialog node_ref=help>
             <h2>{tr("使用说明", "Help")}</h2>
             <ol>
