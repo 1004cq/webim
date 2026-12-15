@@ -139,6 +139,8 @@ function setupPeer(s) {
     if (current === s && ['failed', 'closed'].includes(pc.connectionState)) disconnect('left')
   }
   s.channels = ['control', 'message', 'file'].map((label, id) => {
+    // crypto.rs reconstructs implicit nonces in delivery order. Keep ordered
+    // delivery and leave maxRetransmits and maxPacketLifeTime unset for reliability.
     const channel = pc.createDataChannel(label, { negotiated: true, id, ordered: true })
     channel.binaryType = 'arraybuffer'
     channel.bufferedAmountLowThreshold = 128 * 1024
