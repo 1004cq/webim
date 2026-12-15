@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <title>webim · 私密直连</title>
   <script>
     // Apply the stored theme before first paint. Storage may be disabled.
     const systemTheme = matchMedia('(prefers-color-scheme: dark)')
@@ -22,12 +23,24 @@
       applyTheme(mode)
       try { localStorage.setItem('webim.theme', mode) } catch {}
     }
+
+    let language
+    try { language = localStorage.getItem('webim.language') } catch {}
+    function applyLanguage(en) {
+      root.lang = en ? 'en' : 'zh-CN'
+      document.title = en ? 'webim · Private chat' : 'webim · 私密直连'
+    }
+    applyLanguage(language ? language === 'en' : !/^zh(-|$)/i.test(navigator.language))
+    window.isEnglish = () => root.lang === 'en'
+    window.setEnglish = en => {
+      applyLanguage(en)
+      try { localStorage.setItem('webim.language', root.lang) } catch {}
+    }
   </script>
-  <title>webim · 私密直连</title>
   <link data-trunk rel="icon" href="src/favicon.svg">
   <link data-trunk rel="css" href="src/style.css">
   <link data-trunk rel="copy-file" href="src/connection.svg">
   <link data-trunk rel="rust" data-wasm-opt="0">
 </head>
-<body><noscript>请启用 JavaScript 和 WebAssembly 使用 webim。</noscript></body>
+<body><noscript>请启用 JavaScript 和 WebAssembly 使用 webim。 Enable JavaScript and WebAssembly to use webim.</noscript></body>
 </html>

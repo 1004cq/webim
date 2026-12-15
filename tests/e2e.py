@@ -8,8 +8,8 @@ from playwright.sync_api import sync_playwright, expect
 
 def run(browser):
     errors, signals = [], []
-    host = browser.new_page(viewport={"width": 1240, "height": 800})
-    guest = browser.new_page(viewport={"width": 375, "height": 768})
+    host = browser.new_page(locale="en-US", viewport={"width": 1240, "height": 800})
+    guest = browser.new_page(locale="zh-CN", viewport={"width": 375, "height": 768})
     for page in [host, guest]:
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("websocket", lambda ws: ws.on("framesent", lambda frame: signals.append(frame)))
@@ -18,6 +18,11 @@ def run(browser):
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
         page.set_default_timeout(15000)
 
+    expect(host.locator("h1")).to_have_text("Private chat")
+    expect(guest.locator("h1")).to_have_text("私密直连")
+    host.click(".language")
+    host.reload()
+    expect(host.locator("html")).to_have_attribute("lang", "zh-CN")
     host.emulate_media(color_scheme="dark")
     expect(host.locator("html")).to_have_attribute("data-theme", "dark")
     host.click(".light")
@@ -31,6 +36,10 @@ def run(browser):
     host.click(".actions .primary")
     host.wait_for_selector(".ticket")
     code = host.inner_text(".ticket strong")
+    expect(host.locator(".timer")).to_contain_text("后过期")
+    host.click(".language")
+    expect(host.locator(".timer")).to_contain_text("Expires in")
+    expect(host.locator(".ticket strong")).to_have_text(code)
     guest.fill(".actions input", code.lower())
     guest.click(".actions form button")
     for page in [host, guest]:
@@ -42,6 +51,10 @@ def run(browser):
     host.fill("#draft", message)
     host.press("#draft", "Enter")
     guest.click(".dark")
+    guest.fill("#draft", "草稿")
+    guest.click(".language")
+    expect(guest.locator("#draft")).to_have_value("草稿")
+    expect(guest.locator(".chat-head b")).to_have_text("Encrypted chat")
     expect(guest.locator(".bubble")).to_have_text(message)
     guest.fill("#draft", "https://example.org/chat")
     guest.click(".compose button")
@@ -87,6 +100,8 @@ def run(browser):
         expect(page.locator(".bubble")).to_have_count(0)
     guest.fill(".actions input", code)
     guest.click(".actions form button")
+    expect(guest.locator(".error")).to_contain_text("already used", timeout=15000)
+    guest.click(".language")
     expect(guest.locator(".error")).to_contain_text("已被使用", timeout=15000)
     assert not errors, errors
 

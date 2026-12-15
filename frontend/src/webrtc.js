@@ -7,10 +7,6 @@ const CONTROL = 0,
   FILE = 2
 const LIMIT = 64 * 1024 * 1024,
   CHUNK = 16 * 1024 - 16
-const invalid = '连接码无效、已过期或已被使用'
-const unavailable = '信令服务不可用，请稍后重试'
-const failed = '直连失败，请检查网络并重新配对'
-const left = '对方已断开连接'
 let current
 
 export function disconnect(reason = '') {
@@ -37,15 +33,19 @@ export function connect(keys, code, url, ice, notify) {
   try {
     const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
     if (!url) url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/signal'
-    if (!local && !url.startsWith('wss://')) return disconnect('请配置安全的 WebSocket 信令地址')
-    s.iceServers = ice ? JSON.parse(ice) : local ? [] : [{ urls: 'stun:stun.kinesisvideo.us-east-1.amazonaws.com:443' }]
+    if (!local && !url.startsWith('wss://')) return disconnect('endpoint')
+    s.iceServers = ice
+      ? JSON.parse(ice)
+      : local
+        ? []
+        : [{ urls: 'stun:stun.kinesisvideo.us-east-1.amazonaws.com:443' }]
     const ws = (s.ws = new WebSocket(url))
-    s.timeout = setTimeout(() => disconnect(unavailable), 15000)
+    s.timeout = setTimeout(() => disconnect('unavailable'), 15000)
     ws.onopen = () => {
       if (current === s) signal(s, code ? { type: 'join', code } : { type: 'create' })
     }
     ws.onclose = () => {
-      if (current === s && !s.ready && s.pc?.connectionState !== 'connected') disconnect(unavailable)
+      if (current === s && !s.ready && s.pc?.connectionState !== 'connected') disconnect('unavailable')
     }
     // Lambda invocations may race. Serialize SDP updates and queue early ICE.
     let pending = Promise.resolve()
@@ -55,11 +55,11 @@ export function connect(keys, code, url, ice, notify) {
           if (current === s && !s.ready) return receiveSignal(s, JSON.parse(event.data))
         })
         .catch(() => {
-          if (current === s) disconnect(failed)
+          if (current === s) disconnect('failed')
         })
     }
   } catch {
-    disconnect(unavailable)
+    disconnect('unavailable')
   }
 }
 
@@ -69,9 +69,9 @@ function signal(s, data) {
 }
 
 async function receiveSignal(s, data) {
-  if (data.type === 'error') return disconnect(data.reason === 'server' ? unavailable : invalid)
+  if (data.type === 'error') return disconnect(data.reason === 'server' ? 'unavailable' : 'invalid')
   if (data.type === 'left') {
-    if (s.pc?.connectionState !== 'connected') disconnect(left)
+    if (s.pc?.connectionState !== 'connected') disconnect('left')
     return
   }
   if (data.type === 'created') {
@@ -80,14 +80,10 @@ async function receiveSignal(s, data) {
     const expiry = Date.now() + 300000
     const tick = () => {
       const t = Math.ceil((expiry - Date.now()) / 1000)
-      if (t <= 0) return disconnect('连接码已过期，请重新创建')
+      if (t <= 0) return disconnect('expired')
       s.notify(
         'timer',
-        (s.copied ? '已复制 · ' : '点击复制 · ') +
-          Math.floor(t / 60) +
-          ':' +
-          String(t % 60).padStart(2, '0') +
-          ' 后过期',
+        (s.copied ? 'copied:' : 'copy:') + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'),
       )
     }
     tick()
@@ -104,8 +100,8 @@ async function receiveSignal(s, data) {
   if (data.type === 'joined') {
     clearTimeout(s.timeout)
     clearInterval(s.clock)
-    s.timeout = setTimeout(() => disconnect(failed), 45000)
-    s.notify('pending', '正在建立加密通道…')
+    s.timeout = setTimeout(() => disconnect('failed'), 45000)
+    s.notify('pending', 'securing')
     setupPeer(s)
     if (s.host) await describe(s)
     return
@@ -128,9 +124,9 @@ export async function copy(code) {
   try {
     await navigator.clipboard.writeText(code)
     s.copied = true
-    if (s === current) s.notify('timer', '已复制')
+    if (s === current) s.notify('timer', 'copied')
   } catch {
-    if (s === current) s.notify('error', '请手动选择并复制连接码')
+    if (s === current) s.notify('error', 'manual')
   }
 }
 
@@ -140,14 +136,14 @@ function setupPeer(s) {
     if (candidate?.candidate) signal(s, { type: 'ice', candidate: candidate.candidate })
   }
   pc.onconnectionstatechange = () => {
-    if (current === s && ['failed', 'closed'].includes(pc.connectionState)) disconnect(left)
+    if (current === s && ['failed', 'closed'].includes(pc.connectionState)) disconnect('left')
   }
   s.channels = ['control', 'message', 'file'].map((label, id) => {
     const channel = pc.createDataChannel(label, { negotiated: true, id, ordered: true })
     channel.binaryType = 'arraybuffer'
     channel.bufferedAmountLowThreshold = 128 * 1024
     channel.onclose = channel.onerror = () => {
-      if (current === s) disconnect(left)
+      if (current === s) disconnect('left')
     }
     channel.onopen = () => {
       if (current !== s) return
@@ -155,7 +151,7 @@ function setupPeer(s) {
         if (id === CONTROL) channel.send(s.keys.public_key())
         confirmKeys(s)
       } catch {
-        disconnect(failed)
+        disconnect('failed')
       }
     }
     channel.onmessage = ({ data }) => {
@@ -175,7 +171,7 @@ function setupPeer(s) {
           showText(decoder.decode(plain), false)
         } else receiveFile(s, plain)
       } catch {
-        disconnect('数据验证失败，连接已关闭')
+        disconnect('auth')
       }
     }
     return channel
@@ -207,7 +203,7 @@ export function send_text() {
     draft = $('draft')
   const text = draft.value.trim()
   if (!s?.ready || !text) return
-  if (s.channels[MESSAGE].bufferedAmount > 256 * 1024) return s.notify('error', '请稍后再发送')
+  if (s.channels[MESSAGE].bufferedAmount > 256 * 1024) return s.notify('error', 'busy')
   try {
     send(s, MESSAGE, encoder.encode(text))
     draft.value = ''
@@ -215,7 +211,7 @@ export function send_text() {
     showText(text, true)
     draft.focus()
   } catch {
-    disconnect(failed)
+    disconnect('failed')
   }
 }
 
@@ -238,10 +234,10 @@ export async function send_file() {
     file = input.files[0]
   input.value = ''
   if (!s?.ready || !file || s.sending) return
-  if (file.size > LIMIT) return s.notify('error', '文件不能超过 64 MiB')
+  if (file.size > LIMIT) return s.notify('error', 'limit')
   s.sending = true
   s.notify('error', '')
-  s.notify('upload', '正在发送…')
+  s.notify('upload', 'sending')
   try {
     const { name, size, type } = file
     await writable(s.channels[FILE])
@@ -250,13 +246,13 @@ export async function send_file() {
       await writable(s.channels[FILE])
       const part = await file.slice(offset, offset + CHUNK).arrayBuffer()
       send(s, FILE, new Uint8Array(part))
-      s.notify('upload', '发送中 ' + Math.floor((Math.min(size, offset + CHUNK) * 100) / size) + '%')
+      s.notify('upload', 'upload:' + Math.floor((Math.min(size, offset + CHUNK) * 100) / size) + '%')
     }
     showFile(s, file, name, true)
     s.notify('upload', '')
     s.sending = false
   } catch {
-    if (current === s) disconnect('传输中断，请重新连接')
+    if (current === s) disconnect('interrupted')
   }
 }
 
@@ -283,7 +279,7 @@ function receiveFile(s, bytes) {
     showFile(s, new Blob(f.parts, { type: f.type }), f.name, false)
     s.incoming = null
     s.notify('download', '')
-  } else s.notify('download', '接收中 ' + Math.floor((f.received * 100) / f.size) + '%')
+  } else s.notify('download', 'download:' + Math.floor((f.received * 100) / f.size) + '%')
 }
 
 // Never inject peer HTML or fetch external previews.
