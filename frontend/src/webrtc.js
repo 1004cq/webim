@@ -416,20 +416,60 @@ function setupPeer(s) {
           s.fingerprint = s.keys.establish(new Uint8Array(data), s.host)
           return confirmKeys(s)
         }
+        if (id === CONTROL) return receiveControl(s, decoder.decode(s.keys.open(id, new Uint8Array(data))))
+        // Channels are independently ordered. A first payload may beat the
+        // final control ACK, but never both authenticated confirmations.
+        if (!s.ready || !s.localVerified || !s.peerVerified) throw Error()
         const plain = s.keys.open(id, new Uint8Array(data))
-        if (id === CONTROL) {
-          if (decoder.decode(plain) !== 'ready' || s.confirmed) throw Error()
-          s.confirmed = true
-          confirmKeys(s)
-        } else if (id === MESSAGE) {
-          showText(decoder.decode(plain), false)
-        } else receiveFile(s, plain)
+        if (id === MESSAGE) showText(decoder.decode(plain), false)
+        else receiveFile(s, plain)
       } catch {
         disconnect('auth')
       }
     }
     return channel
   })
+}
+
+function receiveControl(s, text) {
+  if (text === 'ready' && !s.confirmed) {
+    s.confirmed = true
+    return confirmKeys(s)
+  }
+  if (!s.ready) throw Error()
+  if (text === 'verified' && !s.peerVerified) {
+    s.peerVerified = true
+    return updateVerification(s)
+  }
+  if (text === 'verified-ack' && s.localVerified && s.peerVerified && !s.unlocked) {
+    s.unlocked = true
+    return s.notify('verification', 'unlocked')
+  }
+  // Reject duplicates, out-of-order confirmations and unknown commands.
+  throw Error()
+}
+
+// Only the encrypted, ordered control channel carries confirmation. The
+// safety code is compared out of band and never sent to the signaling API.
+export function confirm_safety() {
+  const s = current
+  if (!s?.ready || s.localVerified) return
+  try {
+    send(s, CONTROL, encoder.encode('verified'))
+    s.localVerified = true
+    updateVerification(s)
+  } catch {
+    disconnect('failed')
+  }
+}
+
+function updateVerification(s) {
+  if (s.localVerified && s.peerVerified) {
+    // Wait for the peer's ACK before sending on another channel. Otherwise
+    // a message or file could overtake our own confirmation.
+    send(s, CONTROL, encoder.encode('verified-ack'))
+    s.notify('verification', 'both')
+  } else s.notify('verification', s.localVerified ? 'local' : 'peer')
 }
 
 function confirmKeys(s) {
@@ -442,6 +482,8 @@ function confirmKeys(s) {
     stopTimers(s)
     clearSession(s)
     s.ready = true
+    // Fresh for every handshake, never restored from the pairing ticket.
+    s.localVerified = s.peerVerified = s.unlocked = false
     s.early = []
     signal(s, { type: 'complete', epoch: s.epoch, code: s.code })
     s.token = s.claim = undefined
@@ -452,7 +494,7 @@ function confirmKeys(s) {
 
 function send(s, id, bytes) {
   const channel = s.channels[id]
-  if (current !== s || channel.readyState !== 'open') throw Error()
+  if (current !== s || channel.readyState !== 'open' || (id !== CONTROL && !s.unlocked)) throw Error()
   channel.send(s.keys.seal(id, bytes))
 }
 
@@ -460,7 +502,7 @@ export function send_text() {
   const s = current,
     draft = $('draft')
   const text = draft.value.trim()
-  if (!s?.ready || !text) return
+  if (!s?.unlocked || !text) return
   if (s.channels[MESSAGE].bufferedAmount > 256 * 1024) return s.notify('error', 'busy')
   try {
     send(s, MESSAGE, encoder.encode(text))
@@ -491,7 +533,7 @@ export async function send_file() {
     input = $('attachment'),
     file = input.files[0]
   input.value = ''
-  if (!s?.ready || !file || s.sending) return
+  if (!s?.unlocked || !file || s.sending) return
   if (file.size > LIMIT) return s.notify('error', 'limit')
   s.sending = true
   s.notify('error', '')

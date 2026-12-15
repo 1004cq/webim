@@ -12,6 +12,7 @@ extern "C" {
     fn resume_saved(keys: Session, url: &str, ice: &str, notify: JsValue) -> bool;
     fn disconnect();
     fn copy(code: &str);
+    fn confirm_safety();
     fn send_text();
     fn send_file();
 }
@@ -54,19 +55,25 @@ fn App() -> impl IntoView {
     let (error, set_error) = signal(String::new());
     let (timer, set_timer) = signal(String::new());
     let (code, set_code) = signal(String::new());
+    let (verification, set_verification) = signal(String::new());
     let (upload, set_upload) = signal(String::new());
     let (download, set_download) = signal(String::new());
     let help = NodeRef::<leptos::html::Dialog>::new();
     let chatting = move || phase.get() == "ready";
+    let locked = move || !chatting() || verification.get() != "unlocked";
+    let confirmed = move || matches!(verification.get().as_str(), "local" | "both" | "unlocked");
     let waiting = move || phase.get() == "waiting";
     let notify = move || {
         Closure::<dyn Fn(String, String)>::new(move |event: String, data: String| {
             match event.as_str() {
+                "verification" => set_verification.set(data),
                 "timer" => set_timer.set(data),
                 "error" => set_error.set(data),
                 "upload" => set_upload.set(data),
                 "download" => set_download.set(data),
                 _ => {
+                    // Verification belongs only to this live encrypted session.
+                    set_verification.set(String::new());
                     set_error.set(String::new());
                     set_info.set(data);
                     set_phase.set(event);
@@ -208,13 +215,30 @@ fn App() -> impl IntoView {
                 <div class="chat-head">
                     <div class="identity">
                         <b><Icon path=LOCK/>{tr("已加密连接", "Encrypted chat")}</b>
-                        <small>{tr("请与对方核对安全码 ", "Compare safety codes: ")}<strong>{info}</strong></small>
+                        <small hidden=locked>{tr("安全码已核对 ", "Safety code verified ")}<strong>{info}</strong></small>
                     </div>
                     <button class="outline" on:click=cancel>
                         <Icon path="M12 2v10M6 5a9 9 0 1 0 12 0"/>{tr("断开连接", "Disconnect")}
                     </button>
                 </div>
-                <div id="messages" data-empty=tr("通道已就绪，发送第一条消息吧", "Connected. Send your first message.") role="log" aria-label=tr("消息", "Messages")></div>
+                <div class="verification" hidden=move || !locked()>
+                    <div>
+                        <h2>{tr("核对安全码", "Check the safety code")}</h2>
+                        <strong>{info}</strong>
+                        <p>{tr("请通过电话或当面逐组核对。若安全码不一致，请立即断开连接。",
+                            "Compare all four groups by phone or in person. If they differ, disconnect immediately.")}</p>
+                        <button class="primary" type="button" disabled=confirmed on:click=move |_| confirm_safety()>
+                            {tr("已核对安全码", "I’ve checked the safety code")}
+                        </button>
+                        <p role="status">{move || match verification.get().as_str() {
+                            "local" => lang.get().choose("已确认，等待对方核对…", "Waiting for the other person to confirm…"),
+                            "peer" => lang.get().choose("对方已确认，请核对后确认。", "The other person confirmed. Check the code before confirming."),
+                            "both" => lang.get().choose("双方已确认，正在解锁…", "Both confirmed. Unlocking…"),
+                            _ => lang.get().choose("双方确认后才能发送消息和文件。", "Both people must confirm to send messages and files."),
+                        }}</p>
+                    </div>
+                </div>
+                <div id="messages" hidden=locked data-empty=tr("通道已就绪，发送第一条消息吧", "Connected. Send your first message.") role="log" aria-label=tr("消息", "Messages")></div>
                 <div class="feedback" aria-live="polite">
                     {[upload, download].into_iter().map(|state| view! {
                         <label hidden=move || state.get().is_empty()>
@@ -229,10 +253,10 @@ fn App() -> impl IntoView {
                     <label class="attach" title=tr("发送文件", "Send a file")>
                         <Icon path="M21 11 11 21A6 6 0 0 1 3 12L14 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3L16 6"/>
                         <input id="attachment" type="file" aria-label=tr("发送文件", "Send a file") on:change=move |_| send_file()
-                            disabled=move || !upload.get().is_empty()/>
+                            disabled=move || locked() || !upload.get().is_empty()/>
                     </label>
-                    <input id="draft" enterkeyhint="send" autocomplete="off" aria-label=tr("消息", "Messages") placeholder=tr("输入消息或链接", "Message or link") maxlength="4000"/>
-                    <button aria-label=tr("发送", "Send")><Icon path="M12 20V4m-7 7 7-7 7 7"/></button>
+                    <input id="draft" disabled=locked enterkeyhint="send" autocomplete="off" aria-label=tr("消息", "Messages") placeholder=tr("输入消息或链接", "Message or link") maxlength="4000"/>
+                    <button disabled=locked aria-label=tr("发送", "Send")><Icon path="M12 20V4m-7 7 7-7 7 7"/></button>
                 </form>
             </section>
         </main>
@@ -245,7 +269,7 @@ fn App() -> impl IntoView {
             <h2>{tr("使用说明", "Help")}</h2>
             <ol>
                 <li>{tr("一方创建连接码，另一方在 5 分钟内输入并加入。每个码只能使用一次。", "Create a code and share it with the other person. They have 5 minutes to join. Each code works once.")}</li>
-                <li>{tr("连接后，通过电话等可信渠道核对双方安全码。若不一致，请立即断开。", "Compare safety codes over a trusted channel, such as a phone call. Disconnect immediately if they differ.")}</li>
+                <li>{tr("通过电话或当面核对安全码。一致时双方点击确认，不一致时立即断开。", "Compare safety codes by phone or in person. Both people must confirm a match. Disconnect if the codes differ.")}</li>
                 <li>{tr("可发送文字、网址或最大 64 MiB 的文件。传输时请保持页面打开。", "Send messages, links and files up to 64 MiB each. Keep this page open during transfers.")}</li>
                 <li>{tr("断开或刷新会清空本页聊天。已下载的文件仍保留在设备上。", "Disconnecting or refreshing clears the chat. Downloads stay on your device.")}</li>
             </ol>

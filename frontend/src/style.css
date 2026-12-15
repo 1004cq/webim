@@ -41,11 +41,11 @@ input { flex: 1; width: 0; font-size: 16px; padding: 0 14px; color: inherit;
   background: var(--panel); border: 1px solid var(--edge) }
 input::placeholder { color: var(--muted); letter-spacing: 0; font-weight: 400; text-transform: none }
 button:focus-visible, input:focus-visible, .attach:focus-within { outline: 2px solid var(--ink); outline-offset: 3px }
-button:disabled, .attach:has(:disabled) { opacity: .42; cursor: not-allowed }
+button:disabled, #draft:disabled, .attach:has(:disabled) { opacity: .42; cursor: not-allowed }
 @media (hover: hover) {
   button:enabled:hover { opacity: .82 }
   :is(.plain, .outline, .attach, .themes button):hover { background: var(--soft); color: var(--ink) }
-  .ticket:hover, input:hover { border-color: var(--ink) }
+  .ticket:hover, input:enabled:hover { border-color: var(--ink) }
 }
 button:active:enabled, .attach:active { transform: scale(.97) }
 
@@ -126,6 +126,14 @@ body:has(.chat:not([hidden])) footer { display: none }
 .chat-head small { display: block; margin-top: 4px; font-size: 12px }
 .chat-head strong { display: block; color: var(--ink); font-size: 14px; white-space: nowrap }
 .chat-head button { font-size: 14px; min-height: 44px; padding: 0 12px; flex: none }
+.verification { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 20px 16px;
+  background: var(--page); text-align: center }
+.verification > div { width: min(100%, 370px); margin: auto }
+.verification h2 { justify-content: center }
+.verification strong { display: block; margin: 18px 0; padding: 14px 0; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--panel); font: 650 clamp(18px, 5.7vw, 27px)/1.4 ui-monospace, monospace }
+.verification button { margin-top: 22px }
+.verification [role="status"] { font-size: 14px; margin-top: 12px }
 #messages { flex: 1; overflow: auto; overscroll-behavior: contain; background: var(--page); padding: 12px 16px }
 #messages:empty::after { content: attr(data-empty); display: grid; place-items: center;
   height: 100%; color: var(--muted); font-size: 14px; text-align: center }
