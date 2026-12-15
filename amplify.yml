@@ -1,21 +1,19 @@
 version: 1
 frontend:
   phases:
-    preBuild:
-      commands:
-        - echo "$WEBIM_SIGNAL_URL" | grep -Eq "^wss://[^/]+/.+"
-        - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --target wasm32-unknown-unknown
-        - source "$HOME/.cargo/env"
-        - rustup target add wasm32-unknown-unknown
-        - cargo install trunk --version 0.21.14 --locked
     build:
       commands:
-        - source "$HOME/.cargo/env"
-        - cd frontend && NO_COLOR=true trunk build --release
+        - bash scripts/amplify-build.sh
   artifacts:
     baseDirectory: frontend/dist
     files:
       - '**/*'
   cache:
     paths:
-      - frontend/target/**/*
+      - .amplify-cache/tools/**/*
+      - .amplify-cache/cargo/bin/trunk
+      - .amplify-cache/cargo/registry/index/**/*
+      - .amplify-cache/cargo/registry/cache/**/*
+      - .amplify-cache/cargo/git/db/**/*
+      - frontend/target/release/**/*
+      - frontend/target/wasm32-unknown-unknown/release/**/*

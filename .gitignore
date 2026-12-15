@@ -9,3 +9,4 @@ node_modules/
 /frontend/dist/
 /signaling/.aws-sam/
 /signaling/samconfig.toml
+/.amplify-cache/

@@ -113,28 +113,15 @@ webim/
 - 文件分片传输
 - 图片 / 视频预览
 
-## 7. Amplify 构建配置示例（amplify.yml）
+## 7. Amplify 构建与缓存
 
-```yaml
-version: 1
-frontend:
-  phases:
-    preBuild:
-      commands:
-        - rustup target add wasm32-unknown-unknown
-        - cargo install trunk --locked
-    build:
-      commands:
-        - cd frontend
-        - trunk build --release
-  artifacts:
-    baseDirectory: frontend/dist
-    files:
-      - '**/*'
-  cache:
-    paths:
-      - ~/.cargo
-```
+[amplify.yml](../amplify.yml) 调用 [构建脚本](../scripts/amplify-build.sh)。在 Amplify 项目根目录运行，要求 `WEBIM_SIGNAL_URL` 包含 WSS 地址和部署阶段。
+
+- Rust 工具链可用时直接复用，按需安装 rustup 和 WASM 目标。
+- Linux x86_64 和 aarch64 优先使用 Trunk 0.21.14 的 musl 发行包。归档文件按版本和架构缓存，每次解包前校验固定的 SHA-256。校验不符会终止构建。升级时同时更新版本号和两种架构的摘要。
+- 无匹配的预构建包或发行站点不可用时，用 Cargo 按锁文件安装相同版本并复用已安装的二进制。
+- Amplify 的缓存路径相对于项目根目录，因此把通常位于 `~/.cargo` 的 Cargo 缓存迁至 `.amplify-cache/cargo`。只缓存索引、压缩包、Git 数据库和备用 Trunk，不缓存凭据、解压源码或 rustup 代理。保留宿主与 WASM 的 release 编译产物，不缓存最终发布目录。
+- 前端使用 `trunk build --release --locked`。本地模拟可在仓库根执行 `WEBIM_SIGNAL_URL=wss://example.test/prod bash scripts/amplify-build.sh`。示例地址仅供构建验证，恢复本地联调前需取消该变量并重新构建。
 
 ## 8. 安全要求（保持不变）
 
