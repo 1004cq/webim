@@ -16,12 +16,12 @@ curl -fsSL https://s3.us-west-2.amazonaws.com/dynamodb-local/dynamodb_local_late
 java -Djava.library.path=./DynamoDBLocal_lib -jar DynamoDBLocal.jar -inMemory -sharedDb -port 8765
 ```
 
-在另一个终端构建前端并启动本地服务。首次运行 Trunk 会获取匹配的 wasm-bindgen。
+在另一个终端构建前端并启动本地服务。首次运行 Trunk 会获取匹配的 wasm-bindgen，Release 构建还会下载 [Binaryen 123](https://github.com/WebAssembly/binaryen/releases/tag/version_123) 的 wasm-opt。构建机需能访问 GitHub Releases，或预装对应版本。
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install trunk --version 0.21.14 --locked
-(cd frontend && NO_COLOR=true trunk build --release)
+(cd frontend && NO_COLOR=true trunk build --release --locked)
 cd signaling
 npm ci
 npm start

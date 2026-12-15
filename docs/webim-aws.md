@@ -120,8 +120,14 @@ webim/
 - Rust 工具链可用时直接复用，按需安装 rustup 和 WASM 目标。
 - Linux x86_64 和 aarch64 优先使用 Trunk 0.21.14 的 musl 发行包。归档文件按版本和架构缓存，每次解包前校验固定的 SHA-256。校验不符会终止构建。升级时同时更新版本号和两种架构的摘要。
 - 无匹配的预构建包或发行站点不可用时，用 Cargo 按锁文件安装相同版本并复用已安装的二进制。
-- Amplify 的缓存路径相对于项目根目录，因此把通常位于 `~/.cargo` 的 Cargo 缓存迁至 `.amplify-cache/cargo`。只缓存索引、压缩包、Git 数据库和备用 Trunk，不缓存凭据、解压源码或 rustup 代理。保留宿主与 WASM 的 release 编译产物，不缓存最终发布目录。
+- Amplify 的缓存路径相对于项目根目录，因此把通常位于 `~/.cargo` 的 Cargo 缓存迁至 `.amplify-cache/cargo`。只缓存索引、压缩包、Git 数据库和备用 Trunk，不缓存凭据、解压源码或 rustup 代理。保留宿主与 WASM 的 release 编译产物，并通过 XDG_CACHE_HOME 缓存 Trunk 管理的工具，不缓存最终发布目录。
 - 前端使用 `trunk build --release --locked`。本地模拟可在仓库根执行 `WEBIM_SIGNAL_URL=wss://example.test/prod bash scripts/amplify-build.sh`。示例地址仅供构建验证，恢复本地联调前需取消该变量并重新构建。
+
+### WASM 体积优化
+
+Release 使用 Rust 的 `opt-level = "s"`、全量 LTO、单个代码生成单元和 `panic = "abort"`，以较长的首次编译时间换取更小的前端包。开发和测试配置不变。
+
+Trunk 在 wasm-bindgen 后执行 `wasm-opt -Oz`，版本由 [Trunk.toml](../frontend/Trunk.toml) 固定。优化步骤由 Trunk 在生成完整性摘要前执行。验收时，保持工具链、环境变量和构建目录一致，比较 `frontend/dist/*_bg.wasm` 的字节数及 `gzip -9n` 后的大小，并在最终产物上运行浏览器端到端测试。
 
 ## 8. 安全要求（保持不变）
 

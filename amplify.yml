@@ -11,6 +11,7 @@ frontend:
   cache:
     paths:
       - .amplify-cache/tools/**/*
+      - .amplify-cache/xdg/trunk/**/*
       - .amplify-cache/cargo/bin/trunk
       - .amplify-cache/cargo/registry/index/**/*
       - .amplify-cache/cargo/registry/cache/**/*

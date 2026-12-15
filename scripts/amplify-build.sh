@@ -17,6 +17,8 @@ rustup target add wasm32-unknown-unknown
 # and credentials outside this cache, and let Cargo restore crate sources.
 cache="$PWD/.amplify-cache"
 export CARGO_HOME="$cache/cargo"
+# Trunk installs matching wasm-bindgen and wasm-opt releases here on demand.
+export XDG_CACHE_HOME="$cache/xdg"
 mkdir -p "$cache/tools"
 version=0.21.14
 arch=$(uname -m)
