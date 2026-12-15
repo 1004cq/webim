@@ -50,6 +50,13 @@ impl Session {
 
 #[wasm_bindgen]
 impl Session {
+    /// Replacing a PeerConnection invalidates every stream. Never reset a
+    /// counter under an old key, even if the previous handshake was partial.
+    pub fn renew(&mut self) -> Result<(), String> {
+        *self = Self::fresh()?;
+        Ok(())
+    }
+
     pub fn public_key(&self) -> Vec<u8> {
         self.public.as_bytes().to_vec()
     }
@@ -147,6 +154,22 @@ mod tests {
         let _delayed = a.seal(1, b"two").unwrap();
         let third = a.seal(1, b"three").unwrap();
         assert_eq!(b.open(1, &third).unwrap_err(), "authentication failed");
+    }
+
+    #[test]
+    fn renewed_handshake_rejects_old_frames() {
+        let mut a = Session::fresh().unwrap();
+        let mut b = Session::fresh().unwrap();
+        let old = a.establish(&b.public_key(), true).unwrap();
+        b.establish(&a.public_key(), false).unwrap();
+        let frame = a.seal(0, b"ready").unwrap();
+        a.renew().unwrap();
+        b.renew().unwrap();
+        assert!(a.seal(0, b"ready").is_err());
+        let new = a.establish(&b.public_key(), true).unwrap();
+        assert_ne!(old, new);
+        assert_eq!(new, b.establish(&a.public_key(), false).unwrap());
+        assert!(b.open(0, &frame).is_err());
     }
 
     #[test]

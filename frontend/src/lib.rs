@@ -59,19 +59,9 @@ fn App() -> impl IntoView {
     let help = NodeRef::<leptos::html::Dialog>::new();
     let chatting = move || phase.get() == "ready";
     let waiting = move || phase.get() == "waiting";
-    // If the OS discarded this page while backgrounded, a saved ticket
-    // lets the session resume instead of starting over.
-    Effect::new(move |_| {
-        if phase.get_untracked() != "idle" {
-            return;
-        }
-        let Ok(keys) = Session::fresh() else {
-            return;
-        };
-        let notify =
-            Closure::<dyn Fn(String, String)>::new(move |event: String, data: String| match event
-                .as_str()
-            {
+    let notify = move || {
+        Closure::<dyn Fn(String, String)>::new(move |event: String, data: String| {
+            match event.as_str() {
                 "timer" => set_timer.set(data),
                 "error" => set_error.set(data),
                 "upload" => set_upload.set(data),
@@ -81,15 +71,21 @@ fn App() -> impl IntoView {
                     set_info.set(data);
                     set_phase.set(event);
                 }
-            });
-        if resume_saved(
-            keys,
-            option_env!("WEBIM_SIGNAL_URL").unwrap_or(""),
-            option_env!("WEBIM_ICE_SERVERS").unwrap_or(""),
-            notify.into_js_value(),
-        ) {
-            set_phase.set("pending".into());
-            set_info.set("connecting".into());
+            }
+        })
+        .into_js_value()
+    };
+    // A discarded page can recover the pending ticket, never the chat keys.
+    Effect::new(move |_| {
+        if phase.get_untracked() == "idle" {
+            if let Ok(keys) = Session::fresh() {
+                resume_saved(
+                    keys,
+                    option_env!("WEBIM_SIGNAL_URL").unwrap_or(""),
+                    option_env!("WEBIM_ICE_SERVERS").unwrap_or(""),
+                    notify(),
+                );
+            }
         }
     });
     let start = move |ticket: String| {
@@ -103,26 +99,12 @@ fn App() -> impl IntoView {
         set_error.set(String::new());
         set_phase.set("pending".into());
         set_info.set("connecting".into());
-        let notify =
-            Closure::<dyn Fn(String, String)>::new(move |event: String, data: String| match event
-                .as_str()
-            {
-                "timer" => set_timer.set(data),
-                "error" => set_error.set(data),
-                "upload" => set_upload.set(data),
-                "download" => set_download.set(data),
-                _ => {
-                    set_error.set(String::new());
-                    set_info.set(data);
-                    set_phase.set(event);
-                }
-            });
         connect(
             keys,
             &ticket,
             option_env!("WEBIM_SIGNAL_URL").unwrap_or(""),
             option_env!("WEBIM_ICE_SERVERS").unwrap_or(""),
-            notify.into_js_value(),
+            notify(),
         );
     };
     let join = move |ev: web_sys::SubmitEvent| {

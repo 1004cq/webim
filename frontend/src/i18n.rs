@@ -54,6 +54,10 @@ impl Language {
                 "连接码已过期，请重新创建",
                 "Code expired. Create a new code.",
             ),
+            "peer_wait" => self.choose(
+                "连接码已使用，等待对方恢复。请切回另一个浏览器，必要时再切回来。",
+                "Code accepted. Switch back to the other browser, then return here if needed.",
+            ),
             "securing" => self.choose("正在建立加密通道…", "Setting up encryption…"),
             "copied" if value.is_empty() => self.choose("已复制", "Copied"),
             "manual" => self.choose(
