@@ -9,12 +9,44 @@ const LIMIT = 64 * 1024 * 1024,
   CHUNK = 16 * 1024 - 16
 let current
 
+// A pending ticket is a bearer secret. Never persist SDP, keys, counters
+// or chat content in browser storage. Discard the ticket on encrypted ready.
+const STORE = 'webim-session'
+function randomId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24))
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+}
+
+function saveSession({ code, token, claim, host, expiresAt, attempt }) {
+  try {
+    if (code && (token || claim))
+      localStorage.setItem(STORE, JSON.stringify({ code, token, claim, host, expiresAt, attempt }))
+  } catch {}
+}
+function clearSession(s) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE))
+    if (!s || (saved?.code === s.code && saved.attempt <= s.attempt)) localStorage.removeItem(STORE)
+  } catch {}
+}
+
+function stopTimers(s) {
+  clearTimeout(s.timeout)
+  clearTimeout(s.retry)
+  clearTimeout(s.watch)
+  clearInterval(s.clock)
+}
+
 export function disconnect(reason = '') {
   const s = current
   if (!s) return
+  // Only an explicit user cancellation should revoke a pending ticket.
+  if (!reason && !s.ready) signal(s, { type: 'leave', code: s.code })
   current = null
-  clearTimeout(s.timeout)
-  clearInterval(s.clock)
+  if (reason !== 'superseded') clearSession(s)
+  stopTimers(s)
   s.ws?.close()
   s.pc?.close()
   s.keys.free()
@@ -24,99 +56,309 @@ export function disconnect(reason = '') {
   s.notify('upload', '')
   s.notify('download', '')
   s.notify('idle', '')
-  s.notify('error', reason)
+  s.notify('error', reason === 'superseded' ? 'failed' : reason)
 }
-window.addEventListener('pagehide', () => disconnect())
+
+function pairing(s) {
+  return current === s && !s.ready
+}
+
+// iOS may leave readyState OPEN on a dead TCP connection. Force a new
+// binding on return, but retain the PC and in-memory keys if still viable.
+function revive() {
+  const s = current
+  if (!s || !pairing(s) || document.hidden) return
+  clearTimeout(s.watch)
+  openSocket(s)
+}
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) revive()
+})
+window.addEventListener('online', revive)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    clearTimeout(current?.watch)
+    // STUN discovery can outlast the foreground interval. Publish the
+    // partial description with any candidates already gathered.
+    if (current?.pc) publish(current, current.pc, true)
+  } else revive()
+})
+
+function retry(s) {
+  if (!pairing(s)) return
+  clearTimeout(s.timeout)
+  clearTimeout(s.retry)
+  clearTimeout(s.watch)
+  s.ws?.close()
+  s.ws = null
+  s.retry = setTimeout(() => openSocket(s), Math.min(500 * 2 ** s.retries++, 8000))
+}
+
+function openSocket(s) {
+  if (!pairing(s)) return
+  clearTimeout(s.retry)
+  clearTimeout(s.timeout)
+  s.ws?.close()
+  s.bound = false
+  const ws = (s.ws = new WebSocket(s.url))
+  const active = () => pairing(s) && s.ws === ws
+  s.timeout = setTimeout(() => {
+    if (active()) retry(s)
+  }, 10000)
+  ws.onopen = () => {
+    if (!active()) return
+    const instance = s.instance
+    if (!s.code) return signal(s, { type: 'create', instance })
+    // Persist before sending: losing the join acknowledgement must not
+    // strand a guest with an already-consumed code after a page discard.
+    const attempt = ++s.attempt
+    saveSession(s)
+    const auth = s.token ? { type: 'resume', token: s.token } : { type: 'join', claim: s.claim }
+    signal(s, { ...auth, code: s.code, instance, attempt })
+  }
+  ws.onclose = () => {
+    if (active()) retry(s)
+  }
+  ws.onmessage = (event) => {
+    // One queue across socket replacements. Old callbacks cannot close a
+    // newer connection or feed ICE into the next negotiation.
+    s.pending = s.pending
+      .then(() => {
+        if (active()) return receiveSignal(s, JSON.parse(event.data))
+      })
+      .catch(() => {
+        if (active()) restart(s)
+      })
+  }
+}
 
 export function connect(keys, code, url, ice, notify) {
-  const s = (current = { keys, notify, host: !code, urls: [], candidates: [] })
+  start(keys, code, url, ice, notify, null)
+}
+
+export function resume_saved(keys, url, ice, notify) {
+  let saved
+  try {
+    saved = JSON.parse(localStorage.getItem(STORE))
+  } catch {}
+  if (
+    !/^[A-HJ-NP-Z2-9]{8}$/.test(saved?.code) ||
+    !/^[A-Za-z0-9_-]{32}$/.test(saved?.token || saved?.claim) ||
+    !Number.isSafeInteger(saved?.expiresAt) ||
+    (saved.expiresAt + (saved.host ? 300 : 0)) * 1000 <= Date.now()
+  ) {
+    clearSession()
+    keys.free()
+    return false
+  }
+  notify('pending', 'connecting')
+  start(keys, saved.code, url, ice, notify, saved)
+  return true
+}
+
+function start(keys, code, url, ice, notify, saved) {
+  const s = (current = {
+    keys,
+    notify,
+    host: saved ? saved.host : !code,
+    code,
+    token: saved?.token,
+    expiresAt: saved?.expiresAt ?? Math.floor(Date.now() / 1000) + (code ? 300 : 20),
+    attempt: saved?.attempt ?? 0,
+    retries: 0,
+    rev: 0,
+    epoch: 0,
+    pending: Promise.resolve(),
+    early: [],
+    urls: [],
+  })
   try {
     const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
     if (!url) url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/signal'
     if (!local && !url.startsWith('wss://')) return disconnect('endpoint')
+    s.url = url
     s.iceServers = ice
       ? JSON.parse(ice)
       : local
         ? []
         : [{ urls: 'stun:stun.kinesisvideo.us-east-1.amazonaws.com:443' }]
-    const ws = (s.ws = new WebSocket(url))
-    s.timeout = setTimeout(() => disconnect('unavailable'), 15000)
-    ws.onopen = () => {
-      if (current === s) signal(s, code ? { type: 'join', code } : { type: 'create' })
-    }
-    ws.onclose = () => {
-      if (current === s && !s.ready && s.pc?.connectionState !== 'connected') disconnect('unavailable')
-    }
-    // Lambda invocations may race. Serialize SDP updates and queue early ICE.
-    let pending = Promise.resolve()
-    ws.onmessage = (event) => {
-      pending = pending
-        .then(() => {
-          if (current === s && !s.ready) return receiveSignal(s, JSON.parse(event.data))
-        })
-        .catch(() => {
-          if (current === s) disconnect('failed')
-        })
-    }
+    s.instance = randomId()
+    if (!s.host && !s.token) s.claim = saved?.claim ?? randomId()
+    s.clock = setInterval(() => tick(s), 1000)
+    openSocket(s)
   } catch {
     disconnect('unavailable')
   }
 }
 
+function tick(s) {
+  if (!pairing(s)) return
+  const t = Math.ceil((s.expiresAt * 1000 - Date.now()) / 1000)
+  if (t <= 0) {
+    // A guest may have consumed the ticket just before the original
+    // deadline while the host was away. Only the server knows that fact.
+    if (s.host && s.token && !s.epoch && t > -300) {
+      if (!s.checkingExpiry) {
+        s.checkingExpiry = true
+        s.notify('pending', 'connecting')
+        if (s.bound) openSocket(s)
+      }
+      return
+    }
+    return disconnect(s.code ? 'expired' : 'unavailable')
+  }
+  if (s.host && !s.epoch)
+    s.notify(
+      'timer',
+      (s.copied ? 'copied:' : 'copy:') + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'),
+    )
+}
+
 function signal(s, data) {
-  if (current === s && s.ws.readyState === WebSocket.OPEN)
-    s.ws.send(JSON.stringify({ action: 'sendmessage', ...data }))
+  if (s.ws?.readyState === WebSocket.OPEN) s.ws.send(JSON.stringify({ action: 'sendmessage', ...data }))
+}
+
+function resetPeer(s) {
+  const old = s.pc
+  s.pc = null
+  old?.close()
+  s.keys.renew()
+  s.fingerprint = null
+  s.sent = s.confirmed = false
+}
+
+function restart(s) {
+  if (!pairing(s)) return
+  clearTimeout(s.watch)
+  resetPeer(s)
+  s.instance = randomId()
+  s.pending = Promise.resolve()
+  retry(s)
 }
 
 async function receiveSignal(s, data) {
-  if (data.type === 'error') return disconnect(data.reason === 'server' ? 'unavailable' : 'invalid')
-  if (data.type === 'left') {
-    if (s.pc?.connectionState !== 'connected') disconnect('left')
-    return
+  if (data.type === 'error') {
+    if (data.reason === 'server') return retry(s)
+    // The other side may have confirmed and retired signaling just before
+    // our resume. Only its authenticated ready frame can finish this chat.
+    if (data.reason === 'expired' && s.sent && s.pc?.connectionState === 'connected') {
+      clearTimeout(s.timeout)
+      s.ws?.close()
+      s.ws = null
+      s.timeout = setTimeout(() => {
+        if (pairing(s)) disconnect('failed')
+      }, 10000)
+      return
+    }
+    if (data.reason === 'superseded') return disconnect('superseded')
+    return disconnect(s.checkingExpiry ? 'expired' : 'invalid')
   }
-  if (data.type === 'created') {
+  if (data.type === 'left') return disconnect('left')
+  if (['created', 'waiting', 'joined'].includes(data.type)) {
+    // A rebind notification from the other side can overtake our own
+    // acknowledgement. Keep the token even if the room revision is older.
+    if (data.rev < s.rev) {
+      if (data.token && !s.token) {
+        s.token = data.token
+        s.claim = undefined
+        saveSession(s)
+      }
+      return
+    }
     clearTimeout(s.timeout)
-    s.notify('waiting', data.code)
-    const expiry = Date.now() + 300000
-    const tick = () => {
-      const t = Math.ceil((expiry - Date.now()) / 1000)
-      if (t <= 0) return disconnect('expired')
-      s.notify(
-        'timer',
-        (s.copied ? 'copied:' : 'copy:') + Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'),
+    clearTimeout(s.watch)
+    s.bound = true
+    s.retries = 0
+    s.rev = data.rev ?? s.rev
+    s.code = data.code || s.code
+    s.token = data.token || s.token
+    if (s.token) s.claim = undefined
+    s.expiresAt = data.expiresAt
+    saveSession(s)
+    if (data.type === 'created') {
+      s.notify('waiting', s.code)
+      return tick(s)
+    }
+    const waiting = data.type === 'waiting'
+    s.notify('pending', waiting ? 'peer_wait' : 'securing')
+    if (waiting && !data.epoch) return
+    const epoch = data.epoch ?? 1
+    if (s.pc && s.epoch !== epoch) resetPeer(s)
+    s.epoch = epoch
+    if (!s.pc) {
+      setupPeer(s)
+      if (s.host) await describe(s, s.pc)
+    } else publish(s, s.pc)
+    if (!pairing(s) || !s.pc || !s.bound) return
+    for (const frame of s.early.splice(0)) {
+      if (frame.epoch > epoch) s.early.push(frame)
+      else if ((frame.epoch ?? 1) === epoch) await applySignal(s, s.pc, frame)
+    }
+    if (!document.hidden && pairing(s) && s.bound) {
+      // Waiting peers may have disjoint socket lifetimes. Poll for a
+      // gathered description without tearing down the current handshake.
+      s.watch = setTimeout(
+        () => {
+          if (!document.hidden && pairing(s)) waiting ? openSocket(s) : restart(s)
+        },
+        waiting ? 12000 : 45000,
       )
     }
-    tick()
-    s.clock = setInterval(tick, 1000)
     return
   }
-  if (data.type === 'ice') {
-    // Only the application m-line is negotiated.
-    const candidate = { candidate: data.candidate, sdpMLineIndex: 0 }
-    if (!s.pc?.remoteDescription) s.candidates.push(candidate)
-    else await s.pc.addIceCandidate(candidate)
+  if (!['offer', 'answer', 'ice'].includes(data.type)) return
+  if ((data.epoch ?? 1) < s.epoch) return
+  if (!s.pc || !s.bound || data.epoch > s.epoch) {
+    if (s.early.length < 128) s.early.push(data)
     return
   }
-  if (data.type === 'joined') {
-    clearTimeout(s.timeout)
-    clearInterval(s.clock)
-    s.timeout = setTimeout(() => disconnect('failed'), 45000)
-    s.notify('pending', 'securing')
-    setupPeer(s)
-    if (s.host) await describe(s)
-    return
-  }
-  if (data.type !== (s.host ? 'answer' : 'offer')) throw Error()
-  await s.pc.setRemoteDescription(data)
-  for (const candidate of s.candidates) await s.pc.addIceCandidate(candidate)
-  s.candidates = []
-  if (!s.host) await describe(s)
+  await applySignal(s, s.pc, data)
 }
 
-async function describe(s) {
-  await s.pc.setLocalDescription()
-  const { type, sdp } = s.pc.localDescription
-  signal(s, { type, sdp })
+async function applySignal(s, pc, data) {
+  if (data.type === 'ice') return addIce(pc, data.candidate)
+  if (data.type !== (s.host ? 'answer' : 'offer')) return
+  if (!pc.remoteDescription) {
+    await pc.setRemoteDescription({ type: data.type, sdp: data.sdp })
+    if (s.pc !== pc || !pairing(s)) return
+    for (const line of data.sdp.split(/\r?\n/))
+      if (line.startsWith('a=candidate:')) pc.seen.add(line.slice(2))
+    for (const candidate of pc.queued) await addIce(pc, candidate)
+    if (s.pc !== pc || !pairing(s)) return
+    pc.queued.clear()
+    if (!s.host) await describe(s, pc)
+  } else {
+    // A replayed description may contain candidates missed during the drop.
+    // Applying a second answer in stable state would throw.
+    for (const line of data.sdp.split(/\r?\n/))
+      if (line.startsWith('a=candidate:')) await addIce(pc, line.slice(2))
+  }
+}
+
+async function addIce(pc, candidate) {
+  if (!pc.remoteDescription) {
+    if (pc.queued.size < 128) pc.queued.add(candidate)
+  } else if (pc.seen.size < 128 && !pc.seen.has(candidate)) {
+    pc.seen.add(candidate)
+    try {
+      await pc.addIceCandidate({ candidate, sdpMLineIndex: 0 })
+    } catch (error) {
+      // One unusable candidate must not discard the other viable paths.
+      if (error.name !== 'OperationError') throw error
+    }
+  }
+}
+
+async function describe(s, pc) {
+  await pc.setLocalDescription()
+  publish(s, pc)
+}
+
+function publish(s, pc, snapshot = false) {
+  if (!pairing(s) || s.pc !== pc || !s.bound || !pc.localDescription) return
+  const { type, sdp } = pc.localDescription
+  const gathered = snapshot || pc.iceGatheringState === 'complete'
+  signal(s, { type, sdp, epoch: s.epoch, ...(gathered ? { snapshot: true, code: s.code } : {}) })
 }
 
 export async function copy(code) {
@@ -132,11 +374,23 @@ export async function copy(code) {
 
 function setupPeer(s) {
   const pc = (s.pc = new RTCPeerConnection({ iceServers: s.iceServers }))
+  const active = () => current === s && s.pc === pc
+  pc.queued = new Set()
+  pc.seen = new Set()
   pc.onicecandidate = ({ candidate }) => {
-    if (candidate?.candidate) signal(s, { type: 'ice', candidate: candidate.candidate })
+    if (!active() || !s.bound || s.ready) return
+    if (candidate?.candidate) signal(s, { type: 'ice', candidate: candidate.candidate, epoch: s.epoch })
+  }
+  pc.onicegatheringstatechange = () => {
+    if (pc.iceGatheringState === 'complete') publish(s, pc, true)
+  }
+  const lost = () => {
+    if (!active()) return
+    if (s.ready) disconnect('left')
+    else restart(s)
   }
   pc.onconnectionstatechange = () => {
-    if (current === s && ['failed', 'closed'].includes(pc.connectionState)) disconnect('left')
+    if (['failed', 'closed'].includes(pc.connectionState)) lost()
   }
   s.channels = ['control', 'message', 'file'].map((label, id) => {
     // crypto.rs reconstructs implicit nonces in delivery order. Keep ordered
@@ -144,11 +398,9 @@ function setupPeer(s) {
     const channel = pc.createDataChannel(label, { negotiated: true, id, ordered: true })
     channel.binaryType = 'arraybuffer'
     channel.bufferedAmountLowThreshold = 128 * 1024
-    channel.onclose = channel.onerror = () => {
-      if (current === s) disconnect('left')
-    }
+    channel.onclose = channel.onerror = lost
     channel.onopen = () => {
-      if (current !== s) return
+      if (!active()) return
       try {
         if (id === CONTROL) channel.send(s.keys.public_key())
         confirmKeys(s)
@@ -157,7 +409,7 @@ function setupPeer(s) {
       }
     }
     channel.onmessage = ({ data }) => {
-      if (current !== s) return
+      if (!active()) return
       try {
         if (!(data instanceof ArrayBuffer) || data.byteLength > 16384) throw Error()
         if (id === CONTROL && !s.fingerprint) {
@@ -187,10 +439,14 @@ function confirmKeys(s) {
     s.sent = true
   }
   if (s.confirmed && !s.ready) {
-    clearTimeout(s.timeout)
+    stopTimers(s)
+    clearSession(s)
     s.ready = true
+    s.early = []
+    signal(s, { type: 'complete', epoch: s.epoch, code: s.code })
+    s.token = s.claim = undefined
     s.notify('ready', s.fingerprint)
-    s.ws.close()
+    s.ws?.close()
   }
 }
 
