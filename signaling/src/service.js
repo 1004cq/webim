@@ -1,0 +1,133 @@
+import { randomInt } from 'node:crypto'
+import { PutCommand, GetCommand, DeleteCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
+
+const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const makeCode = () => Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('')
+const invalid = { type: 'error', reason: 'invalid' }
+const expired = { type: 'error', reason: 'expired' }
+
+export function service(db, rooms, connections, post, now = () => Math.floor(Date.now() / 1000)) {
+  const conn = (connectionId) => ({ TableName: connections, Key: { connectionId } })
+  const room = (code) => ({ TableName: rooms, Key: { code } })
+  const read = async (key) => (await db.send(new GetCommand({ ...key, ConsistentRead: true }))).Item
+  const atomic = (TransactItems) => db.send(new TransactWriteCommand({ TransactItems }))
+  const idle = 'expiresAt > :time AND attribute_not_exists(peer) AND attribute_not_exists(code)'
+
+  async function create(id) {
+    const time = now(),
+      code = makeCode()
+    await atomic([
+      {
+        Put: {
+          TableName: rooms,
+          Item: { code, host: id, expiresAt: time + 300 },
+          ConditionExpression: 'attribute_not_exists(code) OR expiresAt <= :time',
+          ExpressionAttributeValues: { ':time': time },
+        },
+      },
+      {
+        Update: {
+          ...conn(id),
+          ConditionExpression: idle,
+          UpdateExpression: 'SET code = :code',
+          ExpressionAttributeValues: { ':time': time, ':code': code },
+        },
+      },
+    ])
+    await post(id, { type: 'created', code })
+  }
+
+  async function join(id, code) {
+    if (typeof code !== 'string' || !/^[A-HJ-NP-Z2-9]{8}$/.test(code)) return post(id, invalid)
+    const entry = await read(room(code))
+    const time = now()
+    if (!entry || entry.expiresAt <= time || entry.host === id) return post(id, expired)
+    const host = entry.host
+    // Consume the ticket and bind both live sockets in one conditional transaction.
+    await atomic([
+      {
+        Delete: {
+          ...room(code),
+          ConditionExpression: 'host = :host AND expiresAt > :time',
+          ExpressionAttributeValues: { ':host': host, ':time': time },
+        },
+      },
+      {
+        Update: {
+          ...conn(host),
+          ConditionExpression: 'code = :code AND expiresAt > :time AND attribute_not_exists(peer)',
+          UpdateExpression: 'SET peer = :peer REMOVE code',
+          ExpressionAttributeValues: { ':code': code, ':peer': id, ':time': time },
+        },
+      },
+      {
+        Update: {
+          ...conn(id),
+          ConditionExpression: idle,
+          UpdateExpression: 'SET peer = :peer',
+          ExpressionAttributeValues: { ':time': time, ':peer': host },
+        },
+      },
+    ])
+    await post(id, { type: 'joined' })
+    await post(host, { type: 'joined' })
+  }
+
+  async function disconnect(id) {
+    // Deletion serializes against a concurrent join. Never delete a reissued ticket.
+    const { Attributes: old } = await db.send(
+      new DeleteCommand({ ...conn(id), ReturnValues: 'ALL_OLD' }),
+    )
+    if (old?.code) {
+      try {
+        await db.send(
+          new DeleteCommand({
+            ...room(old.code),
+            ConditionExpression: 'host = :id',
+            ExpressionAttributeValues: { ':id': id },
+          }),
+        )
+      } catch (e) {
+        if (e.name !== 'ConditionalCheckFailedException') throw e
+      }
+    }
+    if (old?.peer) await post(old.peer, { type: 'left' })
+  }
+
+  async function message(id, body) {
+    let data
+    try {
+      data = JSON.parse(body)
+    } catch {
+      return post(id, invalid)
+    }
+    if (data?.action !== 'sendmessage' || Buffer.byteLength(body) > 30000) return post(id, invalid)
+    try {
+      if (data.type === 'create') return await create(id)
+      if (data.type === 'join') return await join(id, data.code)
+      const { type, sdp, candidate } = data
+      let signal
+      if (['offer', 'answer'].includes(type) && typeof sdp === 'string' && sdp.startsWith('v=0')) {
+        signal = { type, sdp }
+      } else if (type === 'ice' && typeof candidate === 'string' && candidate.startsWith('candidate:')) {
+        signal = { type, candidate }
+      } else return post(id, invalid)
+      const sender = await read(conn(id))
+      if (!sender?.peer || sender.expiresAt <= now()) return post(id, expired)
+      await post(sender.peer, signal)
+    } catch (e) {
+      if (e.name === 'TransactionCanceledException') return post(id, expired)
+      if (e.name === 'GoneException') return post(id, { type: 'left' })
+      throw e
+    }
+  }
+
+  return async (route, id, body) => {
+    if (route === '$connect')
+      return db.send(
+        new PutCommand({ TableName: connections, Item: { connectionId: id, expiresAt: now() + 900 } }),
+      )
+    if (route === '$disconnect') return disconnect(id)
+    if (route === 'sendmessage') return message(id, body)
+  }
+}

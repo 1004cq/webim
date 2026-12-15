@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 207" fill="none">
+  <style>
+    .wire { stroke:#656ed0 }
+    @media(prefers-color-scheme:dark) { .wire { stroke:#b0bbff } }
+  </style>
+  <defs>
+    <linearGradient id="dark" x2=".8" y2="1">
+      <stop stop-color="#8c8aff"/><stop offset="1" stop-color="#4148ce"/>
+    </linearGradient>
+    <linearGradient id="light" x2="1" y2="1">
+      <stop stop-color="#fff"/><stop offset=".6" stop-color="#abf7e9"/><stop offset="1" stop-color="#6ce0d4"/>
+    </linearGradient>
+    <pattern id="stripes" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path d="M0 4 4 0M-1 1 1-1M3 5 5 3" stroke="#236787" stroke-width=".75"/>
+    </pattern>
+    <path id="bubble" d="M0 20Q0 0 20 0H82Q102 0 102 20V54Q102 74 82 74H44L22 91Q19 93 19 89V74Q0 74 0 54Z"/>
+    <g id="dots"><circle cx="32" cy="37" r="5"/><circle cx="51" cy="37" r="5"/><circle cx="70" cy="37" r="5"/></g>
+    <path id="star" d="M0-12Q1-1 10 0Q1 1 0 12Q-1 1-10 0Q-1-1 0-12" fill="#8483fb"/>
+  </defs>
+  <g stroke="#344396" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M93 103C29 201 147 188 180 107S319 6 267 111" class="wire" stroke-dasharray="4 6"/>
+    <g transform="translate(40 43) rotate(-12)">
+      <use href="#bubble" x="5" y="7" fill="#4148ce"/>
+      <use href="#bubble" fill="url(#dark)"/>
+      <path d="M4 28V18Q4 4 20 4H74" stroke="#b8baff" stroke-width="1.2"/>
+      <use href="#dots" fill="white" stroke="none"/>
+    </g>
+    <g transform="translate(317 99) rotate(12) scale(-1 1)">
+      <use href="#bubble" x="4" y="7" fill="white"/>
+      <use href="#bubble" x="4" y="7" fill="url(#stripes)"/>
+      <use href="#bubble" fill="url(#light)"/>
+      <use href="#dots" fill="#26548a" stroke="none"/>
+    </g>
+    <g transform="translate(180 107)">
+      <circle r="24" cy="3" cx="1" fill="#4148ce"/>
+      <circle r="24" fill="white"/>
+      <path d="M-7 0V-6a7 7 0 0 1 14 0v6" stroke-width="3"/>
+      <rect x="-11" y="-3" width="22" height="16" rx="3" fill="#344396"/>
+      <path d="M0 4v3" stroke="white" stroke-width="3"/>
+    </g>
+    <path class="wire" d="M27 67 18 63m17-8L24 45m22 0-4-10M313 89l9-10m-3 19 13-4" stroke-width="2.7"/>
+  </g>
+  <use href="#star" transform="translate(228 22)"/>
+  <use href="#star" transform="translate(243 32) scale(.5)"/>
+  <use href="#star" transform="translate(151 177) scale(.88)"/>
+  <use href="#star" transform="translate(34 137) scale(.55)"/>
+</svg>

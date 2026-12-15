@@ -1,0 +1,20 @@
+{
+  "name": "webim-signaling",
+  "version": "1.0.0",
+  "description": "Ephemeral WebIM signaling for AWS Lambda",
+  "scripts": {
+    "test": "node --test",
+    "start": "node local.js"
+  },
+  "type": "module",
+  "dependencies": {
+    "@aws-sdk/client-apigatewaymanagementapi": "^3.1190.0",
+    "@aws-sdk/client-dynamodb": "^3.1190.0",
+    "@aws-sdk/lib-dynamodb": "^3.1190.0"
+  },
+  "devDependencies": {
+    "serve-handler": "^6.1.8",
+    "ws": "^8.23.2"
+  },
+  "private": true
+}

@@ -1,29 +1,72 @@
 # webim
 
-端到端加密的纯 Web 即时通信项目（Rust + WASM）。
+无账号的双人加密聊天。一个浏览器创建 8 位连接码，另一个在 5 分钟内输入加入。连接后，先通过电话等独立渠道核对双方显示的 **安全码**，再发送敏感内容。如果不一致，立即断开。
 
-- 无账号注册
-- WebRTC DataChannel 传输（DTLS 端到端加密）
-- 支持文字、图片、视频文件
-- 信令仅使用 Cloudflare Worker
-- 前端部署到 Cloudflare Pages
+支持文字、独立的 HTTP(S) 网址卡片、文件下载、图片和视频预览。右上角提供浅色、暗色和跟随系统三种选项，默认跟随系统。浏览器只在 localStorage 保存外观偏好。
 
-## 技术栈
+## 本地启动
 
-- 前端：Leptos (Rust → WASM)
-- 加密：Rust (`aes-gcm`, `x25519-dalek` 等)
-- 信令：Cloudflare Workers Rust
-- 传输：WebRTC DataChannel
+需要 Rust stable、Trunk 0.21.14、Node.js 24.2+ 和 Java 21。以下命令从仓库根目录执行。
 
-## 项目结构
+先在一个终端启动 [DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.DownloadingAndRunning.html)，或用以下方式运行内存实例。仅在受信任的开发环境中使用，避免对外开放 8765 端口。
 
-```
-webim/
-├── frontend/          # Leptos WASM 前端
-├── signaling/         # Cloudflare Worker 信令
-└── README.md
+```sh
+mkdir -p /tmp/webim-db && cd /tmp/webim-db
+curl -fsSL https://s3.us-west-2.amazonaws.com/dynamodb-local/dynamodb_local_latest.tar.gz | tar -xz
+java -Djava.library.path=./DynamoDBLocal_lib -jar DynamoDBLocal.jar -inMemory -sharedDb -port 8765
 ```
 
-## 开发状态
+在另一个终端构建前端并启动本地服务。首次运行 Trunk 会获取匹配的 wasm-bindgen。
 
-初始骨架，功能正在实现中。
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install trunk --version 0.21.14 --locked
+(cd frontend && NO_COLOR=true trunk build --release)
+cd signaling
+npm ci
+npm start
+```
+
+打开两个 [本地页面](http://127.0.0.1:3000) 即可配对。本地 Node 服务同时托管前端和同源的 `/signal` WebSocket，自动建表，和 Lambda 共用 `src/service.js`。本地不需要 AWS 凭据。修改前端后重新构建、刷新页面。跨设备访问请用 HTTPS 和 WSS。
+
+## 部署到 AWS
+
+部署会创建计费资源。准备好 AWS 凭据、SAM CLI 和 Node.js 24。在仓库根目录运行以下命令，选择目标区域和栈名，并允许 SAM 创建 Lambda 执行角色。
+
+```sh
+cd signaling
+sam validate --lint --region us-east-1
+sam build
+sam deploy --guided
+```
+
+1. 保存栈输出的 `WebSocketUrl`（形如 `wss://<api-id>.execute-api.<region>.amazonaws.com/prod`）。SAM 创建 API Gateway WebSocket、Lambda、两张按需计费的 DynamoDB 表，并启用 TTL。
+2. 在 Amplify Hosting 连接包含本项目的 Git 分支，使用仓库根目录的 `amplify.yml`。设置环境变量 `WEBIM_SIGNAL_URL` 为上一步的完整 URL。无需后端构建阶段或单页应用重写。
+3. 可选的 `WEBIM_ICE_SERVERS` 是 RTCIceServer 数组的 JSON，例如 `[{"urls":"stun:stun.kinesisvideo.us-west-2.amazonaws.com:443"}]`。线上默认用 us-east-1 的 Amazon Kinesis Video Streams STUN，本地默认不启用外部 STUN。部分企业网络、对称 NAT 和禁用 UDP 的浏览器可能需要支持 TCP/TLS 的 TURN。构建变量对客户端可见，禁止放长期凭据。生产 TURN 需另配短期凭据签发和刷新。
+4. 触发构建。Amplify 发布 `frontend/dist`。变量在编译时注入，修改后须重新部署。在两台设备打开 HTTPS 地址，确认安全码一致，双向发送文字、图片及文件，再用旧码验证拒绝加入。
+
+删除测试环境时，在 Amplify 删除应用并在 signaling 目录执行 `sam delete --stack-name <栈名>`。上线前根据预期并发调整路由限流和费用告警。匿名信令端点应保持请求正文跟踪关闭。
+
+## 传输与安全边界
+
+- Rust / Leptos 0.7 CSR 管理界面和状态，wasm-bindgen 接入浏览器 WebSocket、WebRTC 和文件 API。信令只处理创建、加入、SDP、ICE 和断开。DynamoDB 条件事务一次性消费连接码，服务主动校验 5 分钟房间和 15 分钟连接映射的有效期，TTL 仅负责回收。
+- 三个可靠有序的 DataChannel 分别传控制、文字、文件。双方在控制通道交换临时 X25519 公钥，以双方有序公钥作为 HKDF-SHA256 的盐，从共享秘密派生双向、分通道的 6 把 AES-256-GCM 密钥和独立安全码。每把密钥独立使用递增的 64 位序列号组成 96 位 nonce，溢出或认证失败即关闭。连接码不参与派生。
+- 双方加密确认就绪后关闭信令连接。信令服务可见配对与网络元数据，通信双方可能获知彼此 IP。未独立核对安全码时，无法排除中间人。链接卡片仅解析网址，不向目标站点请求预览。
+- 文件名、类型和分片都加密。每帧含认证标签最多 16 KiB，发送缓存超过 512 KiB 时等到降至 128 KiB 后继续。单文件上限为 64 MiB，接收在内存中组装，预览依赖浏览器编解码能力。传输期间保持双方页面打开，不支持断点续传或离线投递。
+- 断开、刷新或离开页面会释放当前会话和临时文件链接。对方可以保存收到的内容。
+
+## 验证
+
+保持上述本地数据库和服务运行。从根目录执行以下命令。
+
+```sh
+(cd frontend && cargo fmt --check && cargo test --locked)
+(cd signaling && npm test)
+python -m pip install playwright
+python -m playwright install chromium --only-shell
+python tests/e2e.py
+```
+
+Rust 测试检查方向和通道隔离、篡改与重放。Node 测试用 DynamoDB Local 验证并发消费、路由、断开和过期。浏览器测试在两个独立上下文中验证主题、配对、双向通信、文件哈希、媒体解码、信令消息类型、清空和旧码拒绝。
+
+原始方案见 [docs/webim-aws.md](docs/webim-aws.md)。
