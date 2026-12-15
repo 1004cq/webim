@@ -57,8 +57,9 @@ test('single use, routing, disconnect and TTL before physical deletion', async (
   await send(peer, 'message', { text: 'drop' })
   assert.equal(responses.get(peer).type, 'error')
   assert.deepEqual(responses.get(host), { type: 'ice', candidate })
-  await run('$disconnect', peer)
+  await send(peer, 'leave')
   assert.equal(responses.get(host).type, 'left')
+  await run('$disconnect', peer)
   await send(other, 'create')
   time += 300
   await send(c, 'join', { code: responses.get(other).code })
@@ -190,6 +191,7 @@ test('ticket remains usable at 299 seconds but is revoked when a waiting host le
     run('sendmessage', id, JSON.stringify({ action: 'sendmessage', type, code }))
   for (const id of [host, guest, abandoned]) await run('$connect', id)
   await send(abandoned, 'create')
+  await send(abandoned, 'leave')
   await run('$disconnect', abandoned)
   await send(guest, 'join', responses.get(abandoned).code)
   assert.equal(responses.get(guest).reason, 'expired')
@@ -199,4 +201,88 @@ test('ticket remains usable at 299 seconds but is revoked when a waiting host le
   await send(guest, 'join', responses.get(host).code)
   assert.equal(responses.get(guest).type, 'joined')
   assert.equal(responses.get(host).type, 'joined')
+})
+
+test('host drop keeps the ticket; peer waits and pairing resumes on return', async () => {
+  const db = await localDB('testRooms2', 'testConnections2')
+  let time = 1000
+  const responses = new Map()
+  const run = service(
+    db,
+    'testRooms2',
+    'testConnections2',
+    async (id, event) => responses.set(id, event),
+    () => time,
+  )
+  const [host, peer, host2, peer2, stranger] = Array.from({ length: 5 }, () => randomUUID())
+  const send = (id, type, fields) =>
+    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', type, ...fields }))
+  for (const id of [host, peer, host2, peer2, stranger]) await run('$connect', id)
+
+  await send(host, 'create')
+  const { code, token } = responses.get(host)
+  assert.match(token, /^[A-Za-z0-9_-]{32}$/)
+
+  // Host backgrounds: socket drops, ticket must survive.
+  await run('$disconnect', host)
+  await send(peer, 'join', { code })
+  assert.equal(responses.get(peer).type, 'waiting')
+  const peerToken = responses.get(peer).token
+  assert.match(peerToken, /^[A-Za-z0-9_-]{32}$/)
+
+  // Wrong token cannot hijack the room.
+  await send(stranger, 'resume', { code, token: 'A'.repeat(32) })
+  assert.equal(responses.get(stranger).reason, 'expired')
+
+  // Host returns on a new socket: both sides get joined.
+  await send(host2, 'resume', { code, token })
+  assert.equal(responses.get(host2).type, 'joined')
+  assert.equal(responses.get(peer).type, 'joined')
+
+  // Signaling routes to the rebound socket.
+  await send(peer, 'ice', { candidate })
+  assert.deepEqual(responses.get(host2), { type: 'ice', candidate })
+
+  // Peer drops and resumes; host is re-notified and routing follows.
+  await run('$disconnect', peer)
+  await send(peer2, 'resume', { code, token: peerToken })
+  assert.equal(responses.get(peer2).type, 'joined')
+  assert.equal(responses.get(host2).type, 'joined')
+  await send(host2, 'ice', { candidate })
+  assert.deepEqual(responses.get(peer2), { type: 'ice', candidate })
+
+  // Explicit leave destroys the ticket.
+  await send(peer2, 'leave')
+  assert.equal(responses.get(host2).type, 'left')
+  await send(stranger, 'resume', { code, token })
+  assert.equal(responses.get(stranger).reason, 'expired')
+  db.destroy()
+})
+
+test('unused ticket keeps its join window across host resumes', async () => {
+  const db = await localDB('testRooms3', 'testConnections3')
+  let time = 5000
+  const responses = new Map()
+  const run = service(
+    db,
+    'testRooms3',
+    'testConnections3',
+    async (id, event) => responses.set(id, event),
+    () => time,
+  )
+  const [host, host2, peer] = Array.from({ length: 3 }, () => randomUUID())
+  const send = (id, type, fields) =>
+    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', type, ...fields }))
+  for (const id of [host, host2, peer]) await run('$connect', id)
+  await send(host, 'create')
+  const { code, token, expiresAt } = responses.get(host)
+  await run('$disconnect', host)
+  time += 240
+  await send(host2, 'resume', { code, token })
+  assert.equal(responses.get(host2).type, 'created')
+  assert.equal(responses.get(host2).expiresAt, expiresAt)
+  time += 61
+  await send(peer, 'join', { code })
+  assert.equal(responses.get(peer).reason, 'expired')
+  db.destroy()
 })

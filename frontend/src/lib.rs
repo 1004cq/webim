@@ -9,6 +9,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(module = "/src/webrtc.js")]
 extern "C" {
     fn connect(keys: Session, code: &str, url: &str, ice: &str, notify: JsValue);
+    fn resume_saved(keys: Session, url: &str, ice: &str, notify: JsValue) -> bool;
     fn disconnect();
     fn copy(code: &str);
     fn send_text();
@@ -58,6 +59,39 @@ fn App() -> impl IntoView {
     let help = NodeRef::<leptos::html::Dialog>::new();
     let chatting = move || phase.get() == "ready";
     let waiting = move || phase.get() == "waiting";
+    // If the OS discarded this page while backgrounded, a saved ticket
+    // lets the session resume instead of starting over.
+    Effect::new(move |_| {
+        if phase.get_untracked() != "idle" {
+            return;
+        }
+        let Ok(keys) = Session::fresh() else {
+            return;
+        };
+        let notify =
+            Closure::<dyn Fn(String, String)>::new(move |event: String, data: String| match event
+                .as_str()
+            {
+                "timer" => set_timer.set(data),
+                "error" => set_error.set(data),
+                "upload" => set_upload.set(data),
+                "download" => set_download.set(data),
+                _ => {
+                    set_error.set(String::new());
+                    set_info.set(data);
+                    set_phase.set(event);
+                }
+            });
+        if resume_saved(
+            keys,
+            option_env!("WEBIM_SIGNAL_URL").unwrap_or(""),
+            option_env!("WEBIM_ICE_SERVERS").unwrap_or(""),
+            notify.into_js_value(),
+        ) {
+            set_phase.set("pending".into());
+            set_info.set("connecting".into());
+        }
+    });
     let start = move |ticket: String| {
         if phase.get_untracked() != "idle" {
             return;
