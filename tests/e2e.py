@@ -8,6 +8,50 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
 
 
+def confirm_codes(first, second):
+    controls = ["#draft", ".compose button", "#attachment"]
+    for page in [first, second]:
+        page.wait_for_selector(".verification")
+        expect(page.locator(".verification button")).to_be_enabled()
+        expect(page.locator("#messages")).to_be_hidden()
+        assert page.evaluate("document.body.scrollWidth <= innerWidth")
+        for selector in controls:
+            expect(page.locator(selector)).to_be_disabled()
+    code = first.inner_text(".verification strong")
+    assert len(code) == 19 and code == second.inner_text(".verification strong")
+
+    first.click(".verification button")
+    expect(first.locator(".verification button")).to_be_disabled()
+    expect(second.locator(".verification [role=status]")).to_contain_text(
+        "other person confirmed" if second.locator("html").get_attribute("lang") == "en" else "对方已确认"
+    )
+    for page in [first, second]:
+        for selector in controls:
+            expect(page.locator(selector)).to_be_disabled()
+
+    # Simulate script-dispatched events to exercise the transport guard,
+    # even when the native input and button prevent interaction.
+    first.evaluate("""() => {
+        const draft = document.querySelector('#draft')
+        draft.value = 'blocked'
+        draft.form.requestSubmit()
+        draft.value = ''
+        const files = new DataTransfer()
+        files.items.add(new File(['blocked'], 'blocked.txt'))
+        const input = document.querySelector('#attachment')
+        input.files = files.files
+        input.dispatchEvent(new Event('change', {bubbles:true}))
+    }""")
+    second.click(".verification button")
+    for page in [first, second]:
+        expect(page.locator(".verification")).to_be_hidden()
+        expect(page.locator(".chat-head strong")).to_have_text(code)
+        expect(page.locator(".bubble")).to_have_count(0)
+        for selector in controls:
+            expect(page.locator(selector)).to_be_enabled()
+    return code
+
+
 def run(browser, site):
     url = site or "http://127.0.0.1:3000"
     origin = urlsplit(url)[:2]
@@ -64,8 +108,9 @@ def run(browser, site):
     guest.click(".actions form button")
     for page in [host, guest]:
         page.wait_for_selector(".chat")
-    safety = host.inner_text(".chat-head strong")
-    assert len(safety) == 19 and safety == guest.inner_text(".chat-head strong")
+    expect(guest.locator(".verification button")).to_have_text("已核对安全码")
+    expect(host.locator(".verification button")).to_have_text("I’ve checked the safety code")
+    safety = confirm_codes(host, guest)
 
     message = "<b>测试文本🔒</b>"
     host.fill("#draft", message)
@@ -149,8 +194,7 @@ def run(browser, site):
     guest.click(".actions form button")
     for page in [host, guest]:
         page.wait_for_selector(".chat")
-    new_safety = host.inner_text(".chat-head strong")
-    assert safety != new_safety == guest.inner_text(".chat-head strong")
+    assert safety != confirm_codes(guest, host)
     host.fill("#draft", "before refresh")
     host.press("#draft", "Enter")
     expect(guest.locator(".bubble")).to_have_text("before refresh")
@@ -229,13 +273,44 @@ def recovery(browser):
         for page in [host, guest]:
             page.wait_for_selector(".chat")
             assert page.evaluate("localStorage.getItem('webim-session') === null")
-        assert host.inner_text(".chat-head strong") == guest.inner_text(".chat-head strong")
+        confirm_codes(host, guest)
         guest.fill("#draft", "recovered")
         guest.press("#draft", "Enter")
         expect(host.locator(".bubble")).to_have_text("recovered")
         host.close()
         guest.close()
         assert not errors, errors
+
+    # Delay the host's final control ACK while another channel delivers
+    # the first message. Both users have confirmed, but only the host has
+    # received its ACK. The guest must stay locked until its ACK arrives.
+    host, guest = start()
+    guest.click(".actions form button")
+    for page in [host, guest]:
+        page.wait_for_selector(".verification")
+    host.evaluate("""() => {
+        let controlCount = 0
+        const send = RTCDataChannel.prototype.send
+        RTCDataChannel.prototype.send = function(bytes) {
+            if (this.label === 'control' && ++controlCount === 2) {
+                window.releaseAck = () => send.call(this, bytes)
+                return
+            }
+            return send.call(this, bytes)
+        }
+    }""")
+    host.click(".verification button")
+    guest.click(".verification button")
+    host.fill("#draft", "first")
+    host.press("#draft", "Enter")
+    expect(guest.locator(".bubble")).to_have_count(1)
+    expect(guest.locator("#draft")).to_be_disabled()
+    expect(guest.locator(".bubble")).to_be_hidden()
+    host.evaluate("releaseAck()")
+    expect(guest.locator("#draft")).to_be_enabled()
+    expect(guest.locator(".bubble")).to_have_text("first")
+    host.close()
+    guest.close()
 
     # No overlap between the offerer's and answerer's signaling sockets.
     # Reload the discarded host, switch twice, then finish the handshake.
