@@ -2,8 +2,14 @@ import { validCandidate, validSdp } from './validation.js'
 import { randomInt } from 'node:crypto'
 import { PutCommand, GetCommand, DeleteCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
 
+// 32 symbols × 8 independent draws = 40 bits. A checksum in the last
+// position would reduce the search space by 32 without authenticating a peer.
+const codeLength = 8
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-const makeCode = () => Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('')
+const makeCode = () =>
+  Array.from({ length: codeLength }, () => alphabet[randomInt(alphabet.length)]).join('')
+const validCode = (code) =>
+  typeof code === 'string' && code.length === codeLength && [...code].every((c) => alphabet.includes(c))
 const invalid = { type: 'error', reason: 'invalid' }
 const expired = { type: 'error', reason: 'expired' }
 
@@ -58,7 +64,7 @@ export function service(db, rooms, connections, post, now = () => Math.floor(Dat
   }
 
   async function join(id, code) {
-    if (typeof code !== 'string' || !/^[A-HJ-NP-Z2-9]{8}$/.test(code)) return post(id, invalid)
+    if (!validCode(code)) return post(id, invalid)
     const entry = await read(room(code))
     const time = now()
     if (!entry || entry.expiresAt <= time || entry.host === id) return post(id, expired)

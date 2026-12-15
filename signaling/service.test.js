@@ -39,7 +39,7 @@ test('single use, routing, disconnect and TTL before physical deletion', async (
   for (const id of [host, a, b, c]) await run('$connect', id)
   await send(host, 'create')
   const { code } = responses.get(host)
-  assert.match(code, /^[A-Z2-9]{8}$/)
+  assert.match(code, /^[A-HJ-NP-Z2-9]{8}$/)
   await Promise.all([a, b].map((id) => send(id, 'join', { code })))
   const [peer, other] = responses.get(a).type === 'joined' ? [a, b] : [b, a]
   assert.equal(responses.get(peer).type, 'joined')
@@ -144,4 +144,31 @@ test('transaction errors are classified without logging sensitive fields', async
       ])
   }
   assert.equal(warn.mock.callCount(), 4)
+})
+
+test('only eight unambiguous symbols reach the room lookup', async () => {
+  let reads = 0
+  const db = {
+    async send() {
+      reads++
+      return {}
+    },
+  }
+  const run = service(db, 'rooms', 'connections', async (_, payload) => payload)
+  const join = (code) =>
+    run('sendmessage', 'guest', JSON.stringify({ action: 'sendmessage', type: 'join', code }))
+  for (const code of [
+    null,
+    12345678,
+    'ABCDEFG',
+    'ABCDEFGHJ',
+    ...[...'01IO- '].map((c) => 'ABCDEFG' + c),
+  ]) {
+    assert.equal((await join(code)).reason, 'invalid')
+  }
+  assert.equal(reads, 0)
+  for (const c of 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789') {
+    assert.equal((await join('ABCDEFG' + c)).reason, 'expired')
+  }
+  assert.equal(reads, 32)
 })
