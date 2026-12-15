@@ -1,3 +1,4 @@
+import { validCandidate, validSdp } from './validation.js'
 import { randomInt } from 'node:crypto'
 import { PutCommand, GetCommand, DeleteCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb'
 
@@ -5,6 +6,25 @@ const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const makeCode = () => Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('')
 const invalid = { type: 'error', reason: 'invalid' }
 const expired = { type: 'error', reason: 'expired' }
+
+// Never log the exception, cancellation messages, Items, socket IDs or request
+// body. They can contain ticket values, SDP credentials or network addresses.
+function cancellation(operation, error) {
+  const codes = (error.CancellationReasons ?? [])
+    .map((reason) => reason?.Code)
+    .filter((code) => code !== 'None')
+  if (codes.length && codes.every((code) => code === 'ConditionalCheckFailed')) {
+    if (operation === 'join') return expired
+    return invalid
+  }
+  const category = codes.includes('TransactionConflict')
+    ? 'conflict'
+    : codes.some((code) => ['ThrottlingError', 'ProvisionedThroughputExceeded'].includes(code))
+      ? 'throttled'
+      : 'unknown'
+  console.warn({ event: 'transaction_canceled', operation, category })
+  return { type: 'error', reason: 'server' }
+}
 
 export function service(db, rooms, connections, post, now = () => Math.floor(Date.now() / 1000)) {
   const conn = (connectionId) => ({ TableName: connections, Key: { connectionId } })
@@ -95,28 +115,30 @@ export function service(db, rooms, connections, post, now = () => Math.floor(Dat
   }
 
   async function message(id, body) {
+    if (typeof body !== 'string' || Buffer.byteLength(body) > 30000) return post(id, invalid)
     let data
     try {
       data = JSON.parse(body)
     } catch {
       return post(id, invalid)
     }
-    if (data?.action !== 'sendmessage' || Buffer.byteLength(body) > 30000) return post(id, invalid)
+    if (data?.action !== 'sendmessage') return post(id, invalid)
     try {
       if (data.type === 'create') return await create(id)
       if (data.type === 'join') return await join(id, data.code)
       const { type, sdp, candidate } = data
       let signal
-      if (['offer', 'answer'].includes(type) && typeof sdp === 'string' && sdp.startsWith('v=0')) {
+      if (['offer', 'answer'].includes(type) && validSdp(sdp)) {
         signal = { type, sdp }
-      } else if (type === 'ice' && typeof candidate === 'string' && candidate.startsWith('candidate:')) {
+      } else if (type === 'ice' && validCandidate(candidate)) {
         signal = { type, candidate }
       } else return post(id, invalid)
       const sender = await read(conn(id))
       if (!sender?.peer || sender.expiresAt <= now()) return post(id, expired)
       await post(sender.peer, signal)
     } catch (e) {
-      if (e.name === 'TransactionCanceledException') return post(id, expired)
+      if (e.name === 'TransactionCanceledException' && ['create', 'join'].includes(data.type))
+        return post(id, cancellation(data.type, e))
       if (e.name === 'GoneException') return post(id, { type: 'left' })
       throw e
     }
