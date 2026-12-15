@@ -1,59 +1,102 @@
 # webim 上线检查清单
 
+本地检查验证代码、构建产物和配置。以下云端复选框留给每次实际发布，按目标账户、区域和版本分别记录。不要把连接码、聊天内容、密钥或凭据写进验收记录。
+
+## 0. 本地预检
+
+按 [README](../README.md#本地启动) 准备 Rust、Trunk、Node.js 和 DynamoDB Local（127.0.0.1:8765）。需要 SAM CLI、cfn-lint、Python 3 和 Chromium。保持 3000 端口空闲，从仓库根执行以下命令。
+
+```bash
+python -m pip install playwright pyyaml cfn-lint
+python -m playwright install chromium --only-shell
+bash scripts/check-launch.sh
+```
+
+脚本不部署或删除云资源。它会重新安装信令依赖并重建本地 dist，验证 Amplify 参数、告警模板、SAM 模板和 Lambda 包，运行 Rust、Node.js 和两个浏览器上下文的测试，并在退出时停止自己启动的本地服务。首次执行可能下载构建工具和依赖。DynamoDB Local 需独立运行。
+
 ## 1. 信令部署（SAM）
+
+以下步骤仅在计划发布时执行，可能产生费用。记录 Git 提交、AWS 账户、区域、栈名及验收日期。
 
 ```bash
 cd signaling
-sam validate --lint
-sam build
+sam validate --lint --region "$AWS_REGION"
+npm_config_omit=dev sam build
 sam deploy --guided
 ```
 
-- [ ] 记录输出的 `WebSocketUrl`（形如 `wss://xxx.execute-api.region.amazonaws.com/prod`）
-- [ ] 确认 DynamoDB 表已创建并启用 TTL
-- [ ] 确认 API Gateway 数据跟踪已关闭
-- [ ] 设置 CloudWatch 费用告警
+- [ ] 记录栈输出的 `WebSocketUrl`（形如 `wss://xxx.execute-api.region.amazonaws.com/prod`）、`RoomsTable`、`ConnectionsTable`、`WebSocketApiId` 和 `WebSocketStage`。
+- [ ] 确认两个 DynamoDB 表的 `expiresAt` TTL 状态都是 `ENABLED`。如为 `ENABLING`，等待后复查。
+- [ ] 确认 API Gateway 阶段默认设置及各路由均未开启数据跟踪。
+
+部署后可将上述栈名填入 `STACK_NAME`，使用以下只读命令复核。区域应与实际部署区域一致。
+
+```bash
+output() {
+  aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$AWS_REGION" \
+    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue | [0]" --output text
+}
+output WebSocketUrl
+for table in RoomsTable ConnectionsTable; do
+  aws dynamodb describe-time-to-live --table-name "$(output "$table")" --region "$AWS_REGION"
+done
+aws apigatewayv2 get-stage --api-id "$(output WebSocketApiId)" --stage-name "$(output WebSocketStage)" \
+  --region "$AWS_REGION" --query '[DefaultRouteSettings,RouteSettings]'
+```
+
+### 费用告警
+
+[独立 CloudFormation 模板](../infra/billing-alarm.yaml) 使用 `AWS/Billing` 的 `EstimatedCharges`，统计整个计费账户本月预估美元费用。合并计费时可能覆盖多个账户。指标约每 6 小时更新，告警无法限制支出。
+
+- [ ] 在计费偏好设置启用接收 CloudWatch 账单提醒，在 **us-east-1** 确认已有账单指标。
+- [ ] 复用已有的有效告警，或在 **us-east-1** 单独创建告警栈。指定美元阈值及同区标准 SNS 主题 ARN，检查主题允许 CloudWatch 发布，订阅已确认。
+- [ ] 验证告警有数据、通知动作和收件人。不要只根据模板校验结果勾选。
+
+如需新建，从仓库根目录执行以下命令。部署前设置 `BILLING_STACK`、`THRESHOLD_USD`、`ALARM_TOPIC_ARN`。告警与信令分栈维护。
+
+```bash
+aws cloudformation deploy --region us-east-1 --stack-name "$BILLING_STACK" \
+  --template-file infra/billing-alarm.yaml \
+  --parameter-overrides "ThresholdUSD=$THRESHOLD_USD" "AlarmTopicArn=$ALARM_TOPIC_ARN"
+```
 
 ## 2. 前端部署（Amplify）
 
-- [ ] 连接 GitHub 仓库 `1004cq/webim`
-- [ ] 设置环境变量：
-  - `WEBIM_SIGNAL_URL` = 上一步的 WebSocket URL
-  - （可选）`WEBIM_ICE_SERVERS`
-- [ ] 确认使用仓库根目录的 `amplify.yml`
-- [ ] 触发构建并成功部署
-- [ ] 记录 Amplify 域名（HTTPS）
+- [ ] 在 Amplify Hosting 中连接 GitHub 仓库 `1004cq/webim`，核对发布分支和目标提交。
+- [ ] 设置 `WEBIM_SIGNAL_URL` 为信令栈的完整 WSS 地址，包含阶段路径。
+- [ ] 按需配置 `WEBIM_ICE_SERVERS`。值是 JSON 数组，示例见 [README](../README.md#部署到-aws)。所有前端构建变量均可被客户端读取，禁止写入长期密钥。
+- [ ] 确认使用根目录的 `amplify.yml` 和 `customHttp.yml`，构建环境提供 Node.js，发布目录为 `frontend/dist`。不启用会把 WASM 或 JS 请求重写为 HTML 的规则。
+- [ ] 触发构建并确认部署成功，记录 HTTPS 域名和实际提交。检查 WASM 响应类型为 `application/wasm`。
 
 ## 3. 功能验证
 
-在两台设备上打开部署后的 HTTPS 地址：
+已有测试站点时可用 `python tests/e2e.py --url https://实际域名` 运行在线冒烟测试。它会创建短暂配对、传输合成数据，检查 HTTPS、WSS 和安全响应头。默认运行只访问本地页面。自动测试使用同一台机器上的两个独立浏览器上下文，仍需两台实际设备验证网络可达性。
 
-- [ ] 一方创建连接码，另一方在 5 分钟内加入
-- [ ] 核对双方安全码一致
-- [ ] 双向发送文字消息
-- [ ] 发送图片，确认预览正常
-- [ ] 发送文件（小于 64 MiB），确认下载正常
-- [ ] 使用旧连接码尝试加入，确认被拒绝
-- [ ] 断开连接后，对方能收到通知
-- [ ] 刷新页面后会话清空
+在两台设备上打开部署后的 HTTPS 地址，至少一次使用不同网络。
+
+- [ ] 一方创建连接码，另一方在 5 分钟内加入。
+- [ ] 通过独立可信渠道核对双方安全码一致。
+- [ ] 双向发送文字消息。
+- [ ] 发送图片，确认预览正常。
+- [ ] 发送小于 64 MiB 的文件，确认下载文件名和 SHA-256 一致。
+- [ ] 使用旧连接码尝试加入，确认被拒绝。
+- [ ] 断开连接后，对方能收到通知。
+- [ ] 重新配对后刷新页面，确认消息、草稿和会话清空。
 
 ## 4. 安全检查
 
-- [ ] 信令服务不记录消息明文
-- [ ] 连接码为一次性使用
-- [ ] 安全码不一致时可手动断开
-- [ ] HTTPS 已启用
-- [ ] 无不必要的第三方脚本
+- [ ] 确认信令和云端日志没有消息明文、文件、完整请求体或密钥。
+- [ ] 连接码只能消费一次，超过有效期不能加入。
+- [ ] 安全码不一致时可以手动断开，未确认身份前不发送敏感信息。
+- [ ] HTTPS 和 WSS 已启用，响应含 HSTS、nosniff 和禁止嵌入的策略。
+- [ ] 浏览器网络面板没有加载第三方脚本。
 
-## 5. 清理（测试环境）
+## 5. 清理（仅测试环境）
+
+- [ ] 确认账户、区域、应用及栈名，仅在测试结束且已获授权时删除测试 Amplify 应用和 SAM 栈。
+- [ ] 仅清理本次测试专用的费用告警栈。保留共享告警和 SNS 主题。
 
 ```bash
-# 删除 Amplify 应用
-# 删除 SAM 栈
 cd signaling
-sam delete --stack-name <栈名>
+sam delete --stack-name "$STACK_NAME" --region "$AWS_REGION"
 ```
-
----
-
-完成以上项目后，项目即可对外提供使用。

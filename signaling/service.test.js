@@ -172,3 +172,31 @@ test('only eight unambiguous symbols reach the room lookup', async () => {
   }
   assert.equal(reads, 32)
 })
+
+test('ticket remains usable at 299 seconds but is revoked when a waiting host leaves', async (t) => {
+  const db = await localDB('testRooms', 'testConnections')
+  t.after(() => db.destroy())
+  let time = 100
+  const responses = new Map()
+  const run = service(
+    db,
+    'testRooms',
+    'testConnections',
+    async (id, event) => responses.set(id, event),
+    () => time,
+  )
+  const [host, guest, abandoned] = [randomUUID(), randomUUID(), randomUUID()]
+  const send = (id, type, code) =>
+    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', type, code }))
+  for (const id of [host, guest, abandoned]) await run('$connect', id)
+  await send(abandoned, 'create')
+  await run('$disconnect', abandoned)
+  await send(guest, 'join', responses.get(abandoned).code)
+  assert.equal(responses.get(guest).reason, 'expired')
+
+  await send(host, 'create')
+  time += 299
+  await send(guest, 'join', responses.get(host).code)
+  assert.equal(responses.get(guest).type, 'joined')
+  assert.equal(responses.get(host).type, 'joined')
+})

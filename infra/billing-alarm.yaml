@@ -1,0 +1,32 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Account-wide estimated monthly AWS charges in USD. Use us-east-1 with billing alerts enabled.
+Parameters:
+  ThresholdUSD:
+    Type: Number
+    MinValue: 0.01
+    Description: Alert when estimated monthly charges exceed this amount in USD.
+  AlarmTopicArn:
+    Type: String
+    AllowedPattern: '^arn:aws:sns:us-east-1:[0-9]{12}:[a-zA-Z0-9_-]{1,256}$'
+    Description: Existing standard SNS topic in us-east-1 with confirmed subscribers.
+Resources:
+  BillingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Estimated monthly AWS charges across the account have exceeded the configured threshold.
+      Namespace: AWS/Billing
+      MetricName: EstimatedCharges
+      Dimensions:
+        - Name: Currency
+          Value: USD
+      Statistic: Maximum
+      Period: 21600
+      EvaluationPeriods: 1
+      ComparisonOperator: GreaterThanThreshold
+      Threshold: {Ref: ThresholdUSD}
+      TreatMissingData: missing
+      AlarmActions:
+        - {Ref: AlarmTopicArn}
+Outputs:
+  BillingAlarmName:
+    Value: {Ref: BillingAlarm}

@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ! ${WEBIM_SIGNAL_URL:-} =~ ^wss://[^/[:space:]]+/[^[:space:]]+$ ]]; then
-  echo 'Set WEBIM_SIGNAL_URL to the deployed wss:// endpoint including its stage.' >&2
-  exit 1
-fi
+node scripts/check-amplify-env.mjs
 
 export PATH="$HOME/.cargo/bin:$PATH"
 export NO_COLOR=true

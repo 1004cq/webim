@@ -31,12 +31,14 @@ npm start
 
 ## 部署到 AWS
 
+发布前请查阅 [上线检查清单](docs/launch-checklist.md)，其中包括本地预检、费用告警参数、部署后只读核查和两台设备的验收步骤。
+
 部署会创建计费资源。准备好 AWS 凭据、SAM CLI 和 Node.js 24。在仓库根目录运行以下命令，选择目标区域和栈名，并允许 SAM 创建 Lambda 执行角色。
 
 ```sh
 cd signaling
 sam validate --lint --region us-east-1
-sam build
+npm_config_omit=dev sam build
 sam deploy --guided
 ```
 
@@ -57,6 +59,10 @@ sam deploy --guided
 
 ## 验证
 
+完整本地预检使用 `bash scripts/check-launch.sh`。先启动 DynamoDB Local，保持 3000 端口空闲。所需工具见[上线检查清单](docs/launch-checklist.md)。预检不需要 AWS 凭据。
+
+### 单独运行测试
+
 保持上述本地数据库和服务运行。从根目录执行以下命令。
 
 ```sh
@@ -67,6 +73,6 @@ python -m playwright install chromium --only-shell
 python tests/e2e.py
 ```
 
-Rust 测试检查方向和通道隔离、篡改与重放。Node 测试用 DynamoDB Local 验证并发消费、路由、断开和过期。浏览器测试在两个独立上下文中验证主题、配对、双向通信、文件哈希、媒体解码、信令消息类型、清空和旧码拒绝。
+Rust 测试检查方向和通道隔离、篡改与重放。Node 测试验证 Lambda 路由、日志、连接码并发消费和过期边界。浏览器测试在两个独立上下文中验证主题、配对、双向通信、实际下载文件的 SHA-256、媒体解码、脚本来源、断开通知、刷新清空和旧码拒绝。
 
 原始方案见 [docs/webim-aws.md](docs/webim-aws.md)。

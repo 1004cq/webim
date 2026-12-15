@@ -24,6 +24,9 @@ Resources:
       RouteSelectionExpression: '$request.body.action'
   Signaling:
     Type: AWS::Serverless::Function
+    Metadata:
+      BuildProperties:
+        UseNpmCi: true
     Properties:
       CodeUri: .
       Handler: src/index.handler
@@ -95,5 +98,13 @@ Resources:
         ThrottlingBurstLimit: 100
         ThrottlingRateLimit: 50
 Outputs:
+  RoomsTable:
+    Value: !Ref Rooms
+  ConnectionsTable:
+    Value: !Ref Connections
+  WebSocketApiId:
+    Value: !Ref Socket
+  WebSocketStage:
+    Value: !Ref Stage
   WebSocketUrl:
     Value: !Sub 'wss://${Socket}.execute-api.${AWS::Region}.${AWS::URLSuffix}/prod'
