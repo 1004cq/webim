@@ -3,26 +3,51 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 use wasm_bindgen::prelude::*;
 use x25519_dalek::{PublicKey, StaticSecret};
+use zeroize::Zeroizing;
 
-/// One direction of one reliable, ordered DataChannel. The sender and receiver
-/// reconstruct the same nonce locally; no sequence number travels on the wire.
-/// Each sealed frame must be opened exactly once in order on that channel.
-/// Channels may interleave freely because each has its own key and counter.
+type FrameNonce = Nonce<aes_gcm::aead::consts::U12>;
+
+/// One direction of one reliable, ordered DataChannel. Only the chain key
+/// survives a frame. Messages on other streams never advance this ratchet.
 struct Stream {
-    key: Aes256Gcm,
+    chain: Zeroizing<[u8; 32]>,
     seq: u64,
 }
 
 impl Stream {
-    fn next_nonce(&mut self) -> Result<Nonce<aes_gcm::aead::consts::U12>, String> {
-        // AES-GCM requires uniqueness per key, not unpredictability.
-        // 96 bits = 32 zero bits || 64-bit big-endian sequence, starting at 1.
-        // Reserve before AEAD and never roll back or wrap. If sending or
-        // authentication fails, the caller must discard the session.
-        self.seq = self.seq.checked_add(1).ok_or("counter exhausted")?;
-        let mut nonce = Nonce::default();
-        nonce[4..].copy_from_slice(&self.seq.to_be_bytes());
+    // Implicit nonce: 32 zero bits || 64-bit big-endian sequence, starting at 1.
+    // No wrap, rollback, skipped frames or out-of-order delivery is allowed.
+    fn next_nonce(&self) -> Result<FrameNonce, String> {
+        let seq = self.seq.checked_add(1).ok_or("counter exhausted")?;
+        let mut nonce = FrameNonce::default();
+        nonce[4..].copy_from_slice(&seq.to_be_bytes());
         Ok(nonce)
+    }
+
+    fn derive(&self) -> Zeroizing<[u8; 64]> {
+        // The chain is already a 256-bit HKDF output. Split HKDF-Expand
+        // into a one-use AES key and a distinct successor chain key.
+        let mut step = Zeroizing::new([0; 64]);
+        Hkdf::<Sha256>::from_prk(self.chain.as_ref())
+            .expect("32-byte HKDF-SHA256 PRK")
+            .expand(b"webim symmetric ratchet v2", step.as_mut())
+            .expect("64-byte HKDF-SHA256 output");
+        step
+    }
+
+    fn process(
+        &mut self,
+        crypt: impl FnOnce(&Aes256Gcm, &FrameNonce) -> Result<Vec<u8>, String>,
+    ) -> Result<Vec<u8>, String> {
+        let nonce = self.next_nonce()?;
+        let step = self.derive();
+        let cipher = Aes256Gcm::new_from_slice(&step[..32]).expect("AES-256 key");
+        let output = crypt(&cipher, &nonce)?;
+        // Commit both values together only after sealing or authenticating.
+        // If DataChannel.send then fails, discard the session, never rewind.
+        self.chain.copy_from_slice(&step[32..]);
+        self.seq += 1;
+        Ok(output)
     }
 }
 
@@ -36,9 +61,9 @@ pub struct Session {
 
 impl Session {
     pub fn fresh() -> Result<Self, String> {
-        let mut bytes = [0; 32];
-        getrandom::getrandom(&mut bytes).map_err(|_| "randomness unavailable")?;
-        let secret = StaticSecret::from(bytes);
+        let mut bytes = Zeroizing::new([0; 32]);
+        getrandom::getrandom(bytes.as_mut()).map_err(|_| "randomness unavailable")?;
+        let secret = StaticSecret::from(*bytes);
         Ok(Self {
             public: PublicKey::from(&secret),
             secret: Some(secret),
@@ -72,18 +97,15 @@ impl Session {
         let own = self.public.as_bytes().as_slice();
         let transcript = if host { [own, peer] } else { [peer, own] }.concat();
         let hk = Hkdf::<Sha256>::new(Some(&transcript), shared.as_bytes());
-        // HKDF info binds the sender role and channel ID. This key separation
-        // lets every stream safely start at the same nonce without a random prefix.
+        // Version the root derivation so a v1 client fails authentication
+        // on the first encrypted frame. Role and channel separate six chains.
         let keys = |direction: u8| {
             (0..3)
                 .map(|channel| {
-                    let mut raw = [0; 32];
-                    hk.expand(&[b'w', b'i', 1, direction, channel], &mut raw)
-                        .unwrap();
-                    Stream {
-                        key: Aes256Gcm::new((&raw).into()),
-                        seq: 0,
-                    }
+                    let mut chain = Zeroizing::new([0; 32]);
+                    hk.expand(&[b'w', b'i', 2, direction, channel], chain.as_mut())
+                        .expect("32-byte chain key");
+                    Stream { chain, seq: 0 }
                 })
                 .collect()
         };
@@ -100,18 +122,18 @@ impl Session {
 
     pub fn seal(&mut self, channel: usize, data: &[u8]) -> Result<Vec<u8>, String> {
         let s = self.send.get_mut(channel).ok_or("invalid channel")?;
-        let nonce = s.next_nonce()?;
-        s.key
-            .encrypt(&nonce, data)
-            .map_err(|_| "encryption failed".into())
+        s.process(|key, nonce| {
+            key.encrypt(nonce, data)
+                .map_err(|_| "encryption failed".into())
+        })
     }
 
     pub fn open(&mut self, channel: usize, data: &[u8]) -> Result<Vec<u8>, String> {
         let s = self.recv.get_mut(channel).ok_or("invalid channel")?;
-        let nonce = s.next_nonce()?;
-        s.key
-            .decrypt(&nonce, data)
-            .map_err(|_| "authentication failed".into())
+        s.process(|key, nonce| {
+            key.decrypt(nonce, data)
+                .map_err(|_| "authentication failed".into())
+        })
     }
 }
 
@@ -122,7 +144,7 @@ mod tests {
     #[test]
     fn nonce_layout_and_exhaustion() {
         let mut stream = Stream {
-            key: Aes256Gcm::new_from_slice(&[0; 32]).unwrap(),
+            chain: Zeroizing::new([0; 32]),
             seq: 0,
         };
         assert_eq!(&stream.next_nonce().unwrap()[..], &1u128.to_be_bytes()[4..]);
@@ -134,8 +156,55 @@ mod tests {
 
         stream.seq = u64::MAX - 1;
         assert_eq!(&stream.next_nonce().unwrap()[4..], &u64::MAX.to_be_bytes());
-        assert!(stream.next_nonce().is_err());
+        stream.process(|_, _| Ok(vec![])).unwrap();
+        assert!(stream.process(|_, _| unreachable!()).is_err());
         assert_eq!(stream.seq, u64::MAX);
+    }
+
+    #[test]
+    fn each_frame_rotates_the_aes_key_and_only_its_own_chain() {
+        let mut a = Session::fresh().unwrap();
+        let mut b = Session::fresh().unwrap();
+        a.establish(&b.public_key(), true).unwrap();
+        b.establish(&a.public_key(), false).unwrap();
+        for channel in [0, 1, 2, 1, 2, 0] {
+            let before = a.send[channel].derive();
+            let reverse = b.send[channel].derive();
+            let other = a.send[(channel + 1) % 3].derive();
+            assert_eq!(before, b.recv[channel].derive());
+            assert_ne!(before, reverse);
+            assert_ne!(before, other);
+
+            let frame = a.seal(channel, b"same input").unwrap();
+            let after = a.send[channel].derive();
+            assert_ne!(before[..32], after[..32]);
+            assert_eq!(&before[32..], &a.send[channel].chain[..]);
+            assert_eq!(before, b.recv[channel].derive());
+            assert_eq!(b.open(channel, &frame).unwrap(), b"same input");
+            assert_eq!(after, b.recv[channel].derive());
+            assert_eq!(reverse, b.send[channel].derive());
+            assert_eq!(other, a.send[(channel + 1) % 3].derive());
+        }
+    }
+
+    #[test]
+    fn failed_authentication_does_not_consume_a_ratchet_step() {
+        let mut a = Session::fresh().unwrap();
+        let mut b = Session::fresh().unwrap();
+        a.establish(&b.public_key(), true).unwrap();
+        b.establish(&a.public_key(), false).unwrap();
+        let frame = a.seal(1, b"hello").unwrap();
+        let mut forged = frame.clone();
+        forged[0] ^= 1;
+        let initial = b.recv[1].derive();
+        assert!(b.open(1, &forged).is_err());
+        assert_eq!(b.recv[1].seq, 0);
+        assert_eq!(b.recv[1].derive(), initial);
+        assert_eq!(b.open(1, &frame).unwrap(), b"hello");
+        let next = b.recv[1].derive();
+        assert!(b.open(1, &frame).is_err());
+        assert_eq!(b.recv[1].seq, 1);
+        assert_eq!(b.recv[1].derive(), next);
     }
 
     #[test]

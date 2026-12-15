@@ -1958,6 +1958,7 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
  "x25519-dalek",
+ "zeroize",
 ]
 
 [[package]]
