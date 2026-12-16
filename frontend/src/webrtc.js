@@ -181,7 +181,7 @@ function start(keys, code, url, ice, notify, saved) {
       ? JSON.parse(ice)
       : local
         ? []
-        : [{ urls: 'stun:stun.kinesisvideo.us-east-1.amazonaws.com:443' }]
+        : [{ urls: 'stun:stun.cloudflare.com:3478' }]
     s.instance = randomId()
     if (!s.host && !s.token) s.claim = saved?.claim ?? randomId()
     s.clock = setInterval(() => tick(s), 1000)
@@ -267,6 +267,8 @@ async function receiveSignal(s, data) {
     }
     clearTimeout(s.timeout)
     clearTimeout(s.watch)
+    // Server-issued ICE servers include short-lived TURN credentials.
+    if (Array.isArray(data.iceServers) && data.iceServers.length) s.iceServers = data.iceServers
     s.bound = true
     s.retries = 0
     s.rev = data.rev ?? s.rev
