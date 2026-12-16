@@ -57,6 +57,14 @@ sam deploy --guided
 
 删除测试环境时，在 Amplify 删除应用并在 signaling 目录执行 `sam delete --stack-name <栈名>`。上线前根据预期并发调整路由限流和费用告警。匿名信令端点应保持请求正文跟踪关闭。
 
+## 浏览器安全策略
+
+Amplify 从仓库根目录的 `customHttp.yml` 读取响应头。脚本和样式表仅允许同源加载，禁止内联脚本、内联事件处理器和 JavaScript 字符串求值。Rust 前端需要浏览器编译 WebAssembly，因此 `script-src` 单独允许 `'wasm-unsafe-eval'`。不支持这项权限的旧浏览器可能无法启动。
+
+请从 `frontend/` 运行 Trunk，保留 `Trunk.toml` 中的构建钩子。它用 Node.js 把带哈希的 JS 和 WASM 文件名写入同源启动模块。发布时上传完整的 `dist` 目录，包括启动模块和 `snippets/`。只替换响应头会让旧版页面中的内联启动脚本被浏览器拦截。
+
+`connect-src` 允许同源请求以及所有 HTTPS 和 WSS 目标。如部署只使用固定的信令服务，可将这两个协议来源收窄至实际需要的域名。
+
 ## 传输与安全边界
 
 - Rust / Leptos 0.7 CSR 管理界面和状态，wasm-bindgen 接入浏览器 WebSocket、WebRTC 和文件 API。DynamoDB 条件事务一次性消费连接码。未使用的码自创建起 5 分钟内可加入，消费后只有原双方可以在加入后 5 分钟内恢复，重连不续期。服务主动校验房间和 15 分钟连接映射的有效期，TTL 仅负责异步回收。
@@ -78,7 +86,7 @@ sam deploy --guided
 ```sh
 (cd frontend && cargo fmt --check && cargo test --locked)
 (cd signaling && npm test)
-python -m pip install playwright
+python -m pip install playwright pyyaml
 python -m playwright install chromium --only-shell
 python tests/e2e.py
 ```

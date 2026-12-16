@@ -37,6 +37,10 @@ pub fn main() {
 fn Icon(path: &'static str) -> impl IntoView {
     view! {<svg aria-hidden="true" viewBox="0 0 24 24"><path d=path/></svg>}
 }
+// Keep these as Rust expressions. Leptos 0.7 otherwise parses these two
+// static subtrees as HTML templates instead of creating nodes directly.
+const BRAND: &str = "webim";
+const CONNECTION_ART: &str = "connection.svg";
 const LOCK: &str =
     "M6 10h12q2 0 2 2v8q0 2-2 2H6q-2 0-2-2v-8q0-2 2-2ZM7 10V7a5 5 0 0 1 10 0v3M12 15v2";
 const ARROW: &str = "M4 12h16m-7-7 7 7-7 7";
@@ -141,7 +145,7 @@ fn App() -> impl IntoView {
                 <svg viewBox="0 0 36 36" aria-hidden="true">
                     <path fill="currentColor" stroke="none" d="M2 11Q2 3 10 3H26Q34 3 34 11V22Q34 29 26 29H15L7 35V29Q2 28 2 22Z"/>
                     <path stroke="white" stroke-width="2.6" d="M10 13l4 8 4-7 4 7 4-8"/>
-                </svg>"webim"
+                </svg>{BRAND}
             </div>
             <div class="tools">
                 <button class="plain language" on:click=toggle_language
@@ -169,7 +173,7 @@ fn App() -> impl IntoView {
         <main>
             <section class="pair" hidden=chatting>
                 <div class="art">
-                    <img src="connection.svg" alt=""/>
+                    <img src=CONNECTION_ART alt=""/>
                     <h1>{tr("私密直连", "Private chat")}</h1>
                     <p>{tr("无需注册，开启点对点加密聊天", "Peer-to-peer chat. No account needed.")}</p>
                 </div>

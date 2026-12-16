@@ -1,4 +1,5 @@
 """Check the SAM build output and hosting settings locally, without AWS API calls."""
+import re
 import unittest
 from pathlib import Path
 
@@ -43,7 +44,40 @@ class LaunchSettings(unittest.TestCase):
         self.assertIn("max-age=31536000", headers["strict-transport-security"])
         self.assertEqual(headers["referrer-policy"], "no-referrer")
         self.assertEqual(headers["x-content-type-options"], "nosniff")
-        self.assertIn("frame-ancestors 'none'", headers["content-security-policy"])
+        self.assertEqual(headers["x-frame-options"], "DENY")
+        directives = [part.split() for part in headers["content-security-policy"].split(";") if part.strip()]
+        policy = {key: set(values) for key, *values in directives}
+        self.assertEqual(len(policy), len(directives))
+        for key in ("default-src", "script-src-elem", "style-src", "base-uri", "form-action"):
+            self.assertEqual(policy[key], {"'self'"})
+        self.assertEqual(policy["script-src"], {"'self'", "'wasm-unsafe-eval'"})
+        for key in ("script-src-attr", "object-src", "frame-ancestors"):
+            self.assertEqual(policy[key], {"'none'"})
+        self.assertEqual(policy["connect-src"], {"'self'", "wss:", "https:"})
+        self.assertEqual(policy["img-src"], {"'self'", "blob:", "data:"})
+        self.assertEqual(policy["media-src"], {"'self'", "blob:"})
+
+    def test_release_scripts(self):
+        # Check Trunk and wasm-bindgen output as well as the hand-written JS.
+        dist = Path(__file__).resolve().parents[1] / "frontend/dist"
+        html = (dist / "index.html").read_text()
+        for markup in [html, *(svg.read_text() for svg in dist.glob("*.svg"))]:
+            self.assertNotRegex(markup, r"(?i)<style\b|\s(?:style|on[a-z]+)\s*=")
+        scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", html, re.I | re.S)
+        self.assertTrue(scripts)
+        for attrs, body in scripts:
+            self.assertFalse(body.strip())
+            src = re.search(r'\bsrc="/([\w.-]+\.js)"', attrs)
+            self.assertIsNotNone(src)
+            self.assertTrue((dist / src[1]).is_file())
+        for path in dist.rglob("*.js"):
+            with self.subTest(script=path.name):
+                self.assertNotRegex(
+                    path.read_text(),
+                    r"\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b"
+                    r"|\b(?:eval|new\s+Function|document\.write|import)\s*\("
+                    r"""|\bcreateElement\s*\(\s*['"]script['"]""",
+                )
 
 
 if __name__ == "__main__":
