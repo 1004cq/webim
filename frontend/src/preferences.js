@@ -11,6 +11,7 @@ applyTheme(['light','dark'].includes(initialMode) ? initialMode : 'auto')
 systemTheme.addEventListener('change', () => {
   if (root.dataset.mode === 'auto') applyTheme('auto')
 })
+window.themeMode = () => root.dataset.mode
 window.selectTheme = mode => {
   applyTheme(mode)
   try { localStorage.setItem('webim.theme', mode) } catch {}

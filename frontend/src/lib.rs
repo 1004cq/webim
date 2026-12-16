@@ -22,6 +22,8 @@ extern "C" {
 extern "C" {
     #[wasm_bindgen(js_namespace = window, js_name = selectTheme)]
     fn select_theme(mode: &str);
+    #[wasm_bindgen(js_namespace = window, js_name = themeMode)]
+    fn theme_mode() -> String;
     #[wasm_bindgen(js_namespace = window, js_name = isEnglish)]
     fn is_english() -> bool;
     #[wasm_bindgen(js_namespace = window, js_name = setEnglish)]
@@ -40,21 +42,21 @@ fn Icon(path: &'static str) -> impl IntoView {
 }
 // Keep these as Rust expressions. Leptos 0.7 otherwise parses these two
 // static subtrees as HTML templates instead of creating nodes directly.
+const LOGO: &str = "logo.svg";
 const BRAND: &str = "webim";
 const CONNECTION_ART: &str = "connection.svg";
 const LOCK: &str =
     "M6 10h12q2 0 2 2v8q0 2-2 2H6q-2 0-2-2v-8q0-2 2-2ZM7 10V7a5 5 0 0 1 10 0v3M12 15v2";
+const SHIELD: &str = "M12 2 3.5 5.5V11c0 5 4 9 8.5 11 4.5-2 8.5-6 8.5-11V5.5ZM8.5 12l2.5 2.5 5-5";
+const CLOSE: &str = "M6 6l12 12M18 6 6 18";
 const ARROW: &str = "M4 12h16m-7-7 7 7-7 7";
 
 #[component]
 fn App() -> impl IntoView {
     let lang = RwSignal::new(Language::new(is_english()));
     let tr = move |zh: &'static str, en: &'static str| move || lang.get().choose(zh, en);
-    let toggle_language = move |_| {
-        let english = !lang.get_untracked().english();
-        set_english(english);
-        lang.set(Language::new(english));
-    };
+    let settings = NodeRef::<leptos::html::Dialog>::new();
+    let mode = RwSignal::new(theme_mode());
     let (phase, set_phase) = signal(String::from("idle"));
     let (info, set_info) = signal(String::new());
     let (error, set_error) = signal(String::new());
@@ -144,31 +146,18 @@ fn App() -> impl IntoView {
     view! {
         <header>
             <div class="brand">
-                <svg viewBox="0 0 36 36" aria-hidden="true">
-                    <path fill="currentColor" stroke="none" d="M2 11Q2 3 10 3H26Q34 3 34 11V22Q34 29 26 29H15L7 35V29Q2 28 2 22Z"/>
-                    <path stroke="white" stroke-width="2.6" d="M10 13l4 8 4-7 4 7 4-8"/>
-                </svg>{BRAND}
+                <img src=LOGO alt=""/>{BRAND}
             </div>
             <div class="tools">
-                <button class="plain language" on:click=toggle_language
-                    title=tr("Switch to English", "切换至中文") aria-label=tr("Switch to English", "切换至中文")>
-                    <Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-5.5 5-5.5 15 0 20 5.5-5 5.5-15 0-20Z"/>
-                    {tr("EN", "中文")}
-                </button>
-                <div class="themes" role="group" aria-label=tr("外观模式", "Appearance")>
-                    <button class="light" title=tr("浅色模式", "Light mode") aria-label=tr("浅色模式", "Light mode") on:click=move |_| select_theme("light")>
-                        <Icon path="M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
-                    </button>
-                    <button class="dark" title=tr("暗色模式", "Dark mode") aria-label=tr("暗色模式", "Dark mode") on:click=move |_| select_theme("dark")>
-                        <Icon path="M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z"/>
-                    </button>
-                    <button class="auto" title=tr("跟随系统", "Use system theme") aria-label=tr("跟随系统", "Use system theme") on:click=move |_| select_theme("auto")>
-                        <Icon path="M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 17v4M8 21h8"/>
-                    </button>
-                </div>
-                <button class="plain help" aria-label=tr("使用说明", "Help") on:click=move |_| {let _ = help.get().unwrap().show_modal();}>
+                <button class="plain help" aria-haspopup="dialog" aria-label=tr("使用说明", "Help")
+                    on:click=move |_| {let _ = help.get_untracked().unwrap().show_modal();}>
                     <Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2Q12 12 12 14M12 17v.1"/>
-                    {tr("使用说明", "Help")}
+                    {tr("帮助", "Help")}
+                </button>
+                <button class="plain settings" aria-label=tr("设置", "Settings") aria-haspopup="dialog" aria-controls="settings"
+                    on:click=move |_| {let _ = settings.get_untracked().unwrap().show_modal();}>
+                    <Icon path="M3 7h3m6 0h9M3 17h9m6 0h3M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/>
+                    {tr("设置", "Settings")}
                 </button>
             </div>
         </header>
@@ -177,30 +166,23 @@ fn App() -> impl IntoView {
                 <div class="art">
                     <img src=CONNECTION_ART alt=""/>
                     <h1>{tr("私密直连", "Private chat")}</h1>
-                    <p>{tr("无需注册，开启点对点加密聊天", "Peer-to-peer chat. No account needed.")}</p>
+                    <p>{tr("无需注册，分享连接码即可配对", "Share a code to connect. No sign-up needed.")}</p>
                 </div>
                 <div class="actions">
                     <div class="choices" hidden=move || phase.get() != "idle">
-                        <div class="choice">
-                            <h2><Icon path="M13 8a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1m0-3a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/>
-                                {tr("发起聊天", "Start a chat")}</h2>
-                            <p>{tr("生成一次性连接码，分享给对方。", "Share a one-time code with your contact.")}</p>
-                            <button class="primary" on:click=move |_| start(String::new())>
-                                <Icon path="M5 12h14M12 5v14"/>{tr("创建连接码", "Create a code")}
-                            </button>
-                        </div>
-                        <div class="divider">{tr("或", "or")}</div>
-                        <div class="choice">
-                            <h2><Icon path="M14 3h5q2 0 2 2v14q0 2-2 2h-5M3 12h13m-5-5 5 5-5 5"/>
-                                {tr("加入聊天", "Join a chat")}</h2>
-                            <p>{tr("输入对方分享的 8 位连接码。", "Enter the 8-character code you received.")}</p>
-                            <form on:submit=join>
-                                <input aria-label=tr("连接码", "Connection code") autocomplete="off" spellcheck="false"
-                                    placeholder=tr("输入连接码", "Enter code") maxlength="12" enterkeyhint="go"
-                                    prop:value=code on:input=move |ev| {set_code.set(event_target_value(&ev));set_error.set(String::new());}/>
-                                <button class="outline">{tr("加入", "Join")}<Icon path=ARROW/></button>
-                            </form>
-                        </div>
+                        <h2>{tr("发起聊天", "Start a chat")}</h2>
+                        <p>{tr("连接码 5 分钟内有效，仅可使用一次。", "One-time codes expire in 5 minutes.")}</p>
+                        <button class="primary" on:click=move |_| start(String::new())>
+                            <Icon path="M5 12h14M12 5v14"/>{tr("创建连接码", "Create a code")}
+                        </button>
+                        <div class="divider">{tr("或用连接码加入", "Or join with a code")}</div>
+                        <form on:submit=join>
+                            <input aria-label=tr("连接码", "Connection code") autocomplete="off" spellcheck="false"
+                                autocapitalize="characters" aria-describedby="pair-error"
+                                placeholder=tr("输入 8 位连接码", "8-character code") maxlength="12" enterkeyhint="go"
+                                prop:value=code on:input=move |ev| {set_code.set(event_target_value(&ev));set_error.set(String::new());}/>
+                            <button class="outline">{tr("加入", "Join")}<Icon path=ARROW/></button>
+                        </form>
                     </div>
                     <div class="waiting" hidden=move || matches!(phase.get().as_str(),"idle"|"ready")>
                         <h2 role="status">{move || if waiting() {lang.get().choose("等待对方加入","Waiting for a peer")} else {lang.get().choose("正在建立连接","Connecting…")}}</h2>
@@ -214,14 +196,15 @@ fn App() -> impl IntoView {
                         </div>
                         <button class="plain cancel" on:click=cancel>{tr("取消连接", "Cancel")}</button>
                     </div>
-                    <p class="error" role="alert">{move || lang.get().status(&error.get())}</p>
+                    <p class="error" id="pair-error" role="alert">{move || lang.get().status(&error.get())}</p>
                 </div>
+                <div class="privacy"><Icon path=LOCK/>{tr("端到端加密 · 不保存聊天记录", "End-to-end encrypted · No chat history")}</div>
             </section>
             <section class="chat" hidden=move || !chatting()>
                 <div class="chat-head">
                     <div class="identity">
                         <b><Icon path=LOCK/>{tr("已加密连接", "Encrypted chat")}</b>
-                        <small hidden=locked>{tr("安全码已核对 ", "Safety code verified ")}<strong>{info}</strong></small>
+                        <small hidden=locked><Icon path=SHIELD/>{tr("已核对", "Verified")}<strong>{info}</strong></small>
                     </div>
                     <button class="outline" on:click=cancel>
                         <Icon path="M12 2v10M6 5a9 9 0 1 0 12 0"/>{tr("断开连接", "Disconnect")}
@@ -229,6 +212,7 @@ fn App() -> impl IntoView {
                 </div>
                 <div class="verification" hidden=move || !locked()>
                     <div>
+                        <div class="seal"><Icon path=SHIELD/></div>
                         <h2>{tr("核对安全码", "Check the safety code")}</h2>
                         <strong>{info}</strong>
                         <p>{tr("请通过电话或当面逐组核对。若安全码不一致，请立即断开连接。",
@@ -261,17 +245,52 @@ fn App() -> impl IntoView {
                         <input id="attachment" type="file" aria-label=tr("发送文件", "Send a file") on:change=move |_| send_file()
                             disabled=move || locked() || !upload.get().is_empty()/>
                     </label>
-                    <input id="draft" disabled=locked enterkeyhint="send" autocomplete="off" aria-label=tr("消息", "Messages") placeholder=tr("输入消息或链接", "Message or link") maxlength="4000"/>
+                    <input id="draft" disabled=locked enterkeyhint="send" autocomplete="off" aria-label=tr("消息", "Messages") placeholder=move || if locked() {lang.get().choose("核对后即可发送", "Verify to send")} else {lang.get().choose("输入消息或链接", "Message or link")} maxlength="4000"/>
                     <button disabled=locked aria-label=tr("发送", "Send")><Icon path="M12 20V4m-7 7 7-7 7 7"/></button>
                 </form>
             </section>
         </main>
         <footer>
-            <span><Icon path=LOCK/>{tr("端到端加密", "End-to-end encrypted")}</span>
-            <span><Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/>{tr("一次性连接码", "One-time codes")}</span>
-            <span><Icon path="M3 3l18 18M6 8a5 5 0 0 0 1 10h10M9 5a7 7 0 0 1 10 6 4 4 0 0 1 2 5"/>{tr("不存聊天记录", "No chat history")}</span>
             {information.links()}
         </footer>
+        <dialog id="settings" node_ref=settings aria-labelledby="settings-title">
+            <form method="dialog" class="info-heading">
+                <h2 id="settings-title">{tr("设置", "Settings")}</h2>
+                <button class="plain" aria-label=tr("关闭", "Close")><Icon path=CLOSE/></button>
+            </form>
+            <fieldset>
+                <legend>{tr("语言", "Language")}</legend>
+                <div class="languages">
+                    {[(false, "简体中文"), (true, "English")].into_iter().map(|(english, label)| view! {
+                        <button class="outline" lang=if english {"en"} else {"zh-CN"}
+                            aria-pressed=move || (lang.get().english() == english).to_string()
+                            on:click=move |_| {
+                                set_english(english);
+                                lang.set(Language::new(english));
+                            }>{label}</button>
+                    }).collect_view()}
+                </div>
+            </fieldset>
+            <fieldset>
+                <legend>{tr("外观", "Appearance")}</legend>
+                <div class="themes">
+                    {[
+                        ("light", "浅色", "Light", "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"),
+                        ("dark", "深色", "Dark", "M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z"),
+                        ("auto", "跟随系统", "System", "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 2v20"),
+                    ].into_iter().map(|(key, zh, en, icon)| view! {
+                        <button class="outline" data-mode=key
+                            aria-pressed=move || (mode.get() == key).to_string()
+                            on:click=move |_| {
+                                select_theme(key);
+                                mode.set(key.to_string());
+                            }>
+                            <Icon path=icon/>{tr(zh, en)}
+                        </button>
+                    }).collect_view()}
+                </div>
+            </fieldset>
+        </dialog>
         <dialog node_ref=help aria-labelledby="help-title">
             <h2 id="help-title">{tr("使用说明", "Help")}</h2>
             <ol>

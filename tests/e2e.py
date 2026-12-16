@@ -84,6 +84,19 @@ def confirm_codes(first, second):
     return code
 
 
+def choose_setting(page, selector):
+    page.click(".settings")
+    dialog = page.locator("#settings")
+    expect(dialog).to_be_visible()
+    expect(dialog.locator('[aria-pressed="true"]')).to_have_count(2)
+    option = dialog.locator(selector)
+    option.click()
+    expect(option).to_have_attribute("aria-pressed", "true")
+    expect(dialog.locator('[aria-pressed="true"]')).to_have_count(2)
+    dialog.locator(".info-heading button").click()
+    expect(dialog).to_be_hidden()
+
+
 def check_information(page, titles):
     links = page.locator("footer .info-links button")
     expect(links).to_have_text(titles)
@@ -143,24 +156,24 @@ def run(browser, site):
     expect(guest.locator("h1")).to_have_text("私密直连")
     check_information(host, ["FAQ", "Privacy Policy", "Disclaimer"])
     check_information(guest, ["常见问题", "隐私政策", "免责声明"])
-    host.click(".language")
+    choose_setting(host, 'button[lang="zh-CN"]')
     host.reload()
     expect(host.locator("html")).to_have_attribute("lang", "zh-CN")
     host.emulate_media(color_scheme="dark")
     expect(host.locator("html")).to_have_attribute("data-theme", "dark")
-    host.click(".light")
+    choose_setting(host, 'button[data-mode="light"]')
     host.reload()
     expect(host.locator("html")).to_have_attribute("data-theme", "light")
-    host.click(".auto")
+    choose_setting(host, 'button[data-mode="auto"]')
     expect(host.locator("html")).to_have_attribute("data-theme", "dark")
-    guest.click(".dark")
+    choose_setting(guest, 'button[data-mode="dark"]')
     expect(guest.locator("html")).to_have_attribute("data-theme", "dark")
-    guest.click(".light")
+    choose_setting(guest, 'button[data-mode="light"]')
     host.click(".actions .primary")
     host.wait_for_selector(".ticket")
     code = host.inner_text(".ticket strong")
     expect(host.locator(".timer")).to_contain_text("后过期")
-    host.click(".language")
+    choose_setting(host, 'button[lang="en"]')
     expect(host.locator(".timer")).to_contain_text("Expires in")
     expect(host.locator(".ticket strong")).to_have_text(code)
     guest.fill(".actions input", code.lower())
@@ -174,9 +187,10 @@ def run(browser, site):
     message = "<b>测试文本🔒</b>"
     host.fill("#draft", message)
     host.press("#draft", "Enter")
-    guest.click(".dark")
     guest.fill("#draft", "草稿")
-    guest.click(".language")
+    choose_setting(guest, 'button[data-mode="dark"]')
+    expect(guest.locator("#draft")).to_have_value("草稿")
+    choose_setting(guest, 'button[lang="en"]')
     guest.click(".help")
     help_dialog = guest.locator('dialog[aria-labelledby="help-title"]')
     help_dialog.get_by_role("button", name="Privacy Policy").click()
@@ -250,15 +264,20 @@ def run(browser, site):
     for private in (message, "收到，hello!", "https://example.org/chat", "sample.bin", "screen.png", "clip.webm", safety):
         assert not any(private in frame for frame in signals)
 
+    # A click must still land when the draft loses focus in a short viewport.
+    host.set_viewport_size({"width": 375, "height": 360})
+    host.focus("#draft")
+    expect(host.locator("#draft")).to_be_in_viewport(ratio=1)
     host.click(".chat-head button")
     for page in [host, guest]:
         page.wait_for_selector(".actions .primary")
         expect(page.locator(".bubble")).to_have_count(0)
+    host.set_viewport_size({"width": 1240, "height": 800})
     expect(guest.locator(".error")).to_have_text("The other person disconnected.")
     guest.fill(".actions input", code)
     guest.click(".actions form button")
     expect(guest.locator(".error")).to_contain_text("already used", timeout=15000)
-    guest.click(".language")
+    choose_setting(guest, 'button[lang="zh-CN"]')
     expect(guest.locator(".error")).to_contain_text("已被使用", timeout=15000)
     # A fresh pairing gets fresh keys. Reload one live peer with unsent text.
     host.click(".actions .primary")

@@ -1,16 +1,16 @@
 /* Each foreground/background pair works in both themes. */
 :root {
   color-scheme: light;
-  --page: #fafafa; --panel: #fff; --soft: #f2f2f2;
-  --ink: #191919; --muted: #656565; --line: #e2e2e2; --edge: #ccc;
-  --shadow: 0 12px 36px #00000008, 0 2px 6px #00000004;
+  --page: #f9f9f9; --panel: #fff; --soft: #f2f2f2;
+  --ink: #191919; --muted: #606060; --line: #e4e4e4; --edge: #ccc;
+  --shadow: 0 14px 40px #00000008, 0 2px 5px #00000004;
   font: 15px/1.55 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
   color: var(--ink);
   background: var(--page);
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #111; --panel: #1c1c1c; --soft: #2a2a2a;
+  --page: #101010; --panel: #1b1b1b; --soft: #2a2a2a;
   --ink: #f6f6f6; --muted: #b6b6b6; --line: #363636; --edge: #555;
   --shadow: 0 12px 36px #0002;
 }
@@ -19,14 +19,14 @@
 body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column }
 h1, h2, p { margin: 0 }
 h1, h2 { line-height: 1.25; font-weight: 680 }
-h1 { font-size: clamp(32px, 5vw, 46px); letter-spacing: .04em }
+h1 { font-size: clamp(32px, 8.6vw, 40px); letter-spacing: .035em }
 h2 { font-size: 20px }
 :lang(en):is(h1,h2) { letter-spacing: -.035em }
 p, small, ol, footer { color: var(--muted) }
 p { margin-top: 8px; text-wrap: pretty }
 svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor;
   stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
-button, .attach, footer span, .brand, .tools, .themes, .timer, h2, .chat-head b, form {
+button, .attach, .privacy, .brand, .tools, .timer, h2, .chat-head b, form {
   display: flex; align-items: center; gap: 8px;
 }
 button, input, .attach { font: inherit; border-radius: 12px; min-height: 48px; min-width: 0 }
@@ -35,7 +35,7 @@ button, .attach {
   color: var(--panel); background: var(--ink); border: 1px solid transparent;
   touch-action: manipulation; transition: background .16s, color .16s, transform .14s, opacity .16s;
 }
-.plain, .attach, .themes button { background: transparent; color: var(--muted); padding: 0 7px }
+.plain, .attach { background: transparent; color: var(--muted); padding: 0 7px }
 .outline { background: var(--panel); color: var(--ink); border-color: var(--edge) }
 input { flex: 1; width: 0; font-size: 16px; padding: 0 14px; color: inherit;
   background: var(--panel); border: 1px solid var(--edge) }
@@ -44,70 +44,75 @@ button:focus-visible, input:focus-visible, .attach:focus-within { outline: 2px s
 button:disabled, #draft:disabled, .attach:has(:disabled) { opacity: .42; cursor: not-allowed }
 @media (hover: hover) {
   button:enabled:hover { opacity: .82 }
-  :is(.plain, .outline, .attach, .themes button):hover { background: var(--soft); color: var(--ink) }
+  :is(.plain, .outline, .attach):hover { background: var(--soft); color: var(--ink) }
   .ticket:hover, input:enabled:hover { border-color: var(--ink) }
 }
 button:active:enabled, .attach:active { transform: scale(.97) }
 
-/* Navigation */
-header { width: min(100%, 1440px); margin: 0 auto; padding: 10px clamp(12px, 5vw, 76px);
+/* Keep the top bar the same size in both languages. */
+header { width: min(100%, 1344px); margin: 0 auto; padding: 10px clamp(16px, 5vw, 64px);
   display: flex; align-items: center; justify-content: space-between }
-.brand { gap: 6px; font: bold 23px Arial, sans-serif; letter-spacing: -1.2px }
-.brand svg { width: 30px; height: 30px }
-.brand svg path:last-child { stroke: var(--panel) }
-.tools, .themes { gap: 0 }
+.brand { gap: 9px; font: bold 24px Arial, sans-serif; letter-spacing: -1.3px }
+.brand img { width: 48px; aspect-ratio: 844 / 608 }
+[data-theme="dark"] .brand img, [data-theme="dark"] .art img { filter: invert(1) }
+.tools { gap: 2px }
 .tools button, .attach { min-width: 44px; min-height: 44px; font-size: 14px; font-weight: 500 }
-.tools svg, footer svg, .timer svg, .chat-head button svg { width: 18px; height: 18px }
-.themes { border-radius: 24px; background: var(--soft); padding: 2px }
-.themes button { border-radius: 50%; min-width: 44px }
-[data-mode="dark"] .dark, [data-mode="light"] .light, [data-mode="auto"] .auto {
-  color: var(--ink); background: var(--panel); box-shadow: 0 1px 5px #0002;
-}
-main { flex: 1; display: grid; place-items: center; padding: 12px 16px; min-width: 0 }
-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
-  font-size: 12px; gap: 4px 14px; padding: 16px 10px max(8px, env(safe-area-inset-bottom)) }
-footer span { gap: 5px }
-footer svg { width: 15px; height: 15px }
+.tools button { color: var(--ink); padding: 0 10px }
+.tools svg { width: 21px; height: 21px }
+main { flex: 1; display: grid; place-items: center; padding: 20px; min-width: 0 }
+footer { padding: 6px 12px max(12px, env(safe-area-inset-bottom)) }
 
 /* Pairing */
-.pair { width: min(100%, 480px); min-width: 0 }
-.art { text-align: center; position: relative; margin-bottom: 26px }
+.pair { width: min(100%, 444px); min-width: 0; display: grid; gap: 22px }
+.art { text-align: center; position: relative; margin-bottom: 6px }
 .art::before {
-  content: ""; position: absolute; inset: -20px 0 22%; pointer-events: none; z-index: -1;
+  content: ""; position: absolute; inset: -20px 0 25%; pointer-events: none; z-index: -1;
   background: radial-gradient(var(--edge) .9px, transparent 1px) center / 15px 15px;
   mask-image: radial-gradient(ellipse, black, transparent 72%);
 }
-.art img { width: min(88%, 392px); display: block; margin: 0 auto 10px }
-.art p { font-size: 15px }
+.art img { width: min(87%, 350px); aspect-ratio: 460 / 164; object-fit: contain; display: block; margin: 0 auto 15px }
+.art p { font-size: 15px; text-wrap: balance }
 .actions, dialog, .chat {
   background: var(--panel); border-radius: 22px; border: 1px solid var(--line); box-shadow: var(--shadow);
 }
-.actions { padding: clamp(20px, 5vw, 34px) }
-.choices, .choice, .waiting { display: grid; min-width: 0 }
-.choice { grid-template-rows: auto 1fr auto }
-.choice svg { width: 21px; height: 21px }
-.choice p { font-size: 14px; margin: 6px 0 20px }
-.choice input { letter-spacing: .09em; font-weight: 600; text-transform: uppercase }
-.choice button, .choice input { min-height: 52px }
+.actions { min-width: 0; padding: clamp(22px, 6vw, 36px) }
+.choices, .waiting { display: grid; min-width: 0 }
+.choices p { font-size: 14px; margin: 6px 0 22px }
+.choices input { letter-spacing: .09em; font-weight: 600; text-transform: uppercase }
+.choices button, .choices input { min-height: 52px }
+.choices .outline { color: var(--ink); gap: 6px }
+.choices .outline svg { width: 17px }
 .primary { width: 100%; font-size: 16px }
-.divider { display: flex; align-items: center; gap: 14px; margin: 18px 0; color: var(--muted); font-size: 13px }
+.divider { display: flex; align-items: center; gap: 14px; margin: 22px 0; color: var(--muted); font-size: 13px }
 .divider::before, .divider::after { content: ""; flex: 1; background: var(--line); height: 1px }
-.actions:has(.waiting:not([hidden])) { max-width: 492px; margin: auto }
+.privacy { color: var(--muted); font-size: 13px; justify-content: center; gap: 6px }
+.privacy svg { width: 16px; height: 16px }
 .waiting { text-align: center; justify-items: center }
 .waiting h2::before { content: ""; width: 15px; height: 15px; border: 2px solid var(--edge);
   border-top-color: var(--ink); border-radius: 50%; animation: spin 1.2s linear infinite }
 .waiting > div { width: 100%; min-width: 0 }
-.ticket { width: 100%; margin: 22px 0 14px; min-height: 80px; gap: 4%;
-  background: var(--soft); color: var(--ink); border: 1px dashed var(--edge); padding: 6px }
+.ticket { width: 100%; margin: 22px 0 14px; min-height: 88px; gap: 5%;
+  background: var(--soft); color: var(--ink); border: 1px solid var(--line); padding: 6px }
 strong { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; user-select: all }
-.ticket strong { font-size: clamp(24px, 7.7vw, 40px); letter-spacing: .1em }
+.ticket strong { font-size: clamp(23px, 8vw, 38px); letter-spacing: .1em }
 .ticket svg { width: 24px; height: 24px }
-.timer { justify-content: center; font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 550 }
-.cancel { margin-top: 16px; padding: 0 20px; min-height: 44px }
+.timer { justify-content: center; font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 550; font-size: 14px }
+.timer svg { width: 17px; height: 17px }
+.cancel { margin-top: 18px; width: 100%; min-height: 44px; border-color: var(--line) }
 .error, .feedback span { font-size: 14px; color: var(--ink); border-left: 3px solid; padding: 8px 12px; background: var(--soft) }
 .error { margin-top: 18px }
 dialog { width: min(92vw, 430px); color: var(--ink); padding: 28px }
-dialog::backdrop { background: #0007 }
+dialog::backdrop { background: #0006; backdrop-filter: blur(4px) }
+#settings { padding: 0 22px 24px }
+#settings .info-heading { margin: 0 -22px 22px }
+fieldset { padding: 0; min-width: 0; margin: 0; border: 0 }
+fieldset + fieldset { margin-top: 22px }
+legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 10px }
+.languages, .themes { display: flex; gap: 8px }
+#settings .outline { flex: 1; font-size: 14px; padding: 0 2px; min-height: 48px; font-weight: 500 }
+#settings [aria-pressed="true"] { color: var(--panel); background: var(--ink); border-color: var(--ink) }
+#settings .themes button { flex-direction: column; min-height: 84px }
+.themes svg { width: 22px; height: 22px }
 body:has(dialog[open]) { overflow: hidden }
 .info-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 6px; width: 100% }
 .info-links button { font-size: 13px; font-weight: 500; min-height: 44px; min-width: 44px }
@@ -142,7 +147,12 @@ li { margin-bottom: 14px }
 /* Chat: only the history scrolls. */
 body:has(.chat:not([hidden])) {
   position: fixed; inset: var(--visible-top, 0px) 0 auto; min-height: 0;
-  height: var(--visible-height, 100dvh);
+  height: var(--visible-height, 100dvh); container-type: size;
+}
+/* Use Safari's visible height. Changing layout on blur moves the disconnect
+   button between pointer-down and click. */
+@container (max-height: 320px), (max-width: 639px) and (max-height: 500px) {
+  header { display: none }
 }
 main:has(.chat:not([hidden])) { min-height: 0; padding: 0; display: flex; justify-content: center }
 body:has(.chat:not([hidden])) footer { display: none }
@@ -151,92 +161,134 @@ body:has(.chat:not([hidden])) footer { display: none }
 .chat-head { display: flex; align-items: center; justify-content: space-between; gap: 6px;
   padding: 12px 16px; border-bottom: 1px solid var(--line) }
 .chat-head b { font-size: 16px }
-.chat-head small { display: block; margin-top: 4px; font-size: 12px }
-.chat-head strong { display: block; color: var(--ink); font-size: 14px; white-space: nowrap }
+.chat-head small { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12px }
+.chat-head small svg { width: 15px; height: 15px }
+.chat-head strong { color: var(--ink); font-size: 13px; white-space: nowrap }
 .chat-head button { font-size: 14px; min-height: 44px; padding: 0 12px; flex: none }
+.chat-head button svg { width: 17px }
+.seal { display: grid; place-items: center; margin: 0 auto 20px; width: 60px; height: 60px;
+  border-radius: 50%; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow) }
+.seal svg { width: 30px; height: 30px }
 .verification { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 20px 16px;
   background: var(--page); text-align: center }
-.verification > div { width: min(100%, 370px); margin: auto }
+.verification > div { width: min(100%, 390px); margin: auto }
 .verification h2 { justify-content: center }
-.verification strong { display: block; margin: 18px 0; padding: 14px 0; border-radius: 12px;
+.verification strong { display: block; margin: 22px 0 18px; padding: 18px 0; border-radius: 12px;
   border: 1px solid var(--line); background: var(--panel); font: 650 clamp(18px, 5.7vw, 27px)/1.4 ui-monospace, monospace }
-.verification button { margin-top: 22px }
+.verification button { margin-top: 24px; min-height: 52px }
 .verification [role="status"] { font-size: 14px; margin-top: 12px }
 #messages { flex: 1; overflow: auto; overscroll-behavior: contain; background: var(--page); padding: 12px 16px }
-#messages:empty::after { content: attr(data-empty); display: grid; place-items: center;
-  height: 100%; color: var(--muted); font-size: 14px; text-align: center }
+#messages:empty { display: grid; align-content: center; justify-items: center; gap: 12px }
+#messages:empty::before { content: ""; width: min(220px, 75%); aspect-ratio: 460 / 164;
+  background: url("/connection.svg") center / contain no-repeat }
+[data-theme="dark"] #messages:empty::before { filter: invert(1) }
+#messages:empty::after { content: attr(data-empty); color: var(--muted); font-size: 14px; text-align: center }
 .bubble { display: block; width: fit-content; max-width: min(86%, 62ch); margin: 10px 0;
   padding: 11px 15px; border-radius: 17px 17px 17px 4px; overflow-wrap: anywhere;
-  white-space: pre-wrap; background: var(--soft); color: var(--ink); line-height: 1.6 }
-.bubble.own { margin-left: auto; background: var(--ink); color: var(--panel); border-radius: 17px 17px 4px }
-.bubble.own + .own, .bubble:not(.own) + .bubble:not(.own) { margin-top: -5px }
+  white-space: pre-wrap; background: var(--panel); color: var(--ink); border: 1px solid var(--line); line-height: 1.6 }
+.bubble.own { margin-left: auto; background: var(--ink); color: var(--panel); border-color: var(--ink); border-radius: 17px 17px 4px }
+.bubble.own + .own, .bubble:not(.own) + .bubble:not(.own) { margin-top: -4px }
 .bubble img, .bubble video { display: block; max-width: 100%; max-height: 32dvh; border-radius: 10px }
 .bubble b { display: block; filter: grayscale(1); font-size: 15px; margin-bottom: 4px }
 a { color: inherit; text-underline-offset: 3px; font-size: 14px }
 .bubble a { display: block; padding: 10px 0; min-height: 44px }
 .bubble:has(a) { padding-block: 4px }
-.feedback label { display: flex; align-items: center; gap: 12px; padding: 6px 16px; font-size: 13px;
+.feedback label { display: flex; align-items: center; gap: 12px; padding: 10px 16px; font-size: 14px;
   font-variant-numeric: tabular-nums }
 .feedback span { display: block }
 progress { flex: 1; width: 0; accent-color: var(--ink); height: 10px }
 .compose { border-top: 1px solid var(--line); padding: 10px 12px max(10px, env(safe-area-inset-bottom)); gap: 6px }
-.compose input { min-height: 44px; background: var(--soft); border-color: transparent; border-radius: 24px }
+.compose input { min-height: 44px; background: var(--page); border-color: var(--line); border-radius: 24px }
 .compose input:focus-visible { outline: 1px solid var(--muted); outline-offset: 0 }
 .compose button, .attach { position: relative; width: 44px; height: 44px; min-height: 44px; border-radius: 50%; padding: 0 }
 .attach { overflow: hidden; color: var(--ink) }
 .attach input { position: absolute; inset: 0; width: 100%; min-height: 100%; opacity: 0; cursor: inherit }
 
-@media (max-width: 519px) {
-  .tools .help { font-size: 0; gap: 0 }
-  .language svg { display: none }
-  footer:lang(en) { font-size: 11px; gap: 6px 10px }
-  footer:lang(en) svg { display: none }
+@media (max-width: 639px) {
+  .tools button { font-size: 0; gap: 0; padding: 0; border-radius: 50% }
+  .tools { margin-right: -6px }
+  .chat-head button svg { display: none }
+  .chat-head button { font-size: 13px; padding-inline: 10px }
+  .chat-head small svg { display: none }
+  .chat-head strong { font-size: 12px }
 }
 @media (max-width: 374px) {
-  header { padding-inline: 8px }
-  .brand { font-size: 0; gap: 0 }
-  .chat-head button svg { display: none }
-  .chat-head button { padding-inline: 8px }
+  main { padding-inline: 14px }
   .chat-head { padding-inline: 10px }
-  .choice form button { padding: 0 10px }
-  .choice input { padding: 0 9px; letter-spacing: .04em }
+  .chat-head small { display: block }
+  .chat-head strong { display: block }
+  .choices form button { padding: 0 9px }
+  .choices input { padding: 0 9px; letter-spacing: .04em }
+  .choices input::placeholder { font-size: 14px }
   .ticket strong { letter-spacing: .05em }
+  .actions { padding: 18px }
+  .privacy, #settings .outline { font-size: 12px }
+  #settings { padding-inline: 16px }
+  #settings .info-heading { margin-inline: -16px }
 }
 @media (min-width: 640px) {
-  header { padding-block: 20px }
-  .tools { gap: 14px }
-  .brand { font-size: 27px; gap: 9px }
-  .brand svg { width: 36px; height: 36px }
-  .pair { width: min(100%, 864px) }
-  .art { margin-bottom: 38px }
-  .art img { margin-bottom: 18px }
-  .art p { font-size: 17px; margin-top: 12px }
-  .choices { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) }
-  .actions { padding: clamp(24px, 3.2vw, 40px) }
-  .divider { flex-direction: column; margin: 0 clamp(20px, 3.4vw, 46px) }
-  .divider::before, .divider::after { width: 1px }
-  .choice h2 { font-size: 22px; gap: 10px }
-  .choice p { margin: 10px 0 24px }
-  footer { padding-block: 24px 12px; gap: 8px 32px; font-size: 14px }
+  header { padding-block: 18px }
+  .tools { gap: 10px }
+  .brand { font-size: 28px; gap: 12px }
+  .brand img { width: 58px }
+  .art p { font-size: 16px; margin-top: 12px }
+  .choices h2 { font-size: 24px }
+  .choices p { margin: 8px 0 26px; font-size: 15px }
+  .privacy { font-size: 14px }
+  footer { padding-block: 12px 20px }
   main:has(.chat:not([hidden])) { padding: 6px 28px 32px }
   .chat { border: 1px solid var(--line); border-radius: 22px }
-  .chat-head { padding: 18px 24px }
-  .chat-head small { font-size: 14px; margin-top: 8px }
-  .chat-head strong { display: inline-block; font-size: 15px; padding: 2px 8px; border-radius: 6px; background: var(--soft) }
+  .chat-head { padding: 16px 24px }
+  .chat-head small { font-size: 14px; margin-top: 6px }
+  .chat-head strong { font-size: 14px; padding: 2px 8px; border-radius: 6px; background: var(--soft) }
   #messages { padding: 16px 28px }
   .compose { padding: 16px 20px; gap: 10px }
 }
-@media (max-height: 680px) and (max-width: 639px) {
-  .art { margin-bottom: 16px }
-  .art img { max-height: 72px }
-  .choice p { margin-bottom: 12px }
-  .divider { margin: 12px 0 }
+@media (min-width: 900px), (min-width: 640px) and (max-height: 540px) {
+  .pair { width: min(100%, 1000px); grid-template-columns: 1fr minmax(404px, 45%);
+    column-gap: clamp(48px, 7vw, 100px); row-gap: 22px; align-items: center }
+  .actions { grid-column: 2; grid-row: 1 / 3; padding: 38px }
+  .art { align-self: end; margin-bottom: 0 }
+  .art img { width: 96%; margin-bottom: 20px }
+  .art h1 { font-size: 48px }
+  .privacy { align-self: start }
+  .divider { margin: 26px 0 }
+  .choices button, .choices input { min-height: 56px }
+}
+@media (max-height: 720px) and (max-width: 899px) {
+  .art { margin-bottom: 0 }
+  .art img { max-height: 82px; margin-bottom: 8px }
+  .art p { margin-top: 5px }
+  .pair { gap: 16px }
+  main { padding-block: 8px }
+  .choices p { margin-bottom: 16px }
+  .divider { margin: 16px 0 }
+  .seal { display: none }
 }
 @media (max-height: 540px) {
-  body:has(.chat:not([hidden])) header { display: none }
+  header, main, footer { padding-block: 4px }
+  .brand img { width: 44px }
+  .brand { font-size: 22px }
+  .seal { display: none }
   main:has(.chat:not([hidden])) { padding: 0 }
   .chat-head { padding-block: 7px }
-  .art img { max-height: 85px }
+  .art img { max-height: 82px; margin-bottom: 8px }
+  .compose { padding-block: 6px }
+  .art h1 { font-size: 30px }
+  .art p, .choices p { font-size: 14px; margin-top: 4px }
+  .actions { padding: 16px }
+  .choices p, .divider { margin-bottom: 12px }
+  .divider, .cancel, .ticket { margin-top: 12px }
+  .ticket { min-height: 64px }
+  .ticket strong { font-size: 26px }
+}
+@media (min-width: 640px) and (max-height: 540px) {
+  .pair { width: min(100%, 840px); grid-template-columns: 1fr minmax(292px, 49%); gap: 12px 24px }
+  .privacy { font-size: 12px }
+  .choices button, .choices input { min-height: 46px }
+  .choices input { padding-inline: 8px }
+  .choices .outline { padding-inline: 10px }
+  .choices h2 { font-size: 20px }
 }
 @keyframes spin { to { transform: rotate(1turn) } }
 @keyframes enter { from { opacity: 0; transform: translateY(4px) } }
