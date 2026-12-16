@@ -95,7 +95,8 @@ aws cloudformation deploy --region us-east-1 --stack-name "$BILLING_STACK" \
 - [ ] 确认信令和云端日志没有消息明文、文件、完整请求体或密钥。
 - [ ] 连接码只能消费一次，超过有效期不能加入。
 - [ ] 安全码不一致时可以手动断开，未确认身份前不发送敏感信息。
-- [ ] HTTPS 和 WSS 已启用，响应含 HSTS、nosniff 和禁止嵌入的策略。
+- [ ] HTTPS 和 WSS 已启用。响应包含 HSTS、nosniff、no-referrer 和 X-Frame-Options DENY，CSP 禁止页面嵌入。
+- [ ] 检查页面响应中的 CSP 仅为 WASM 编译允许 `wasm-unsafe-eval`，没有 `unsafe-eval` 或 `unsafe-inline`。首次加载和配对期间控制台无 CSP 违规。
 - [ ] 浏览器网络面板没有加载第三方脚本。
 
 ## 5. 清理（仅测试环境）

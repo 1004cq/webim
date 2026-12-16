@@ -1,3 +1,12 @@
 [tools]
 # Pin Binaryen so local and Amplify release builds use the same optimizer.
 wasm_opt = "version_123"
+
+[build]
+# Use a same-origin module in place of Trunk's default inline initializer.
+pattern_script = '<script type="module" src="{base}start-{js}"></script>'
+
+[[hooks]]
+stage = "post_build"
+command = "node"
+command_arguments = ["../scripts/wasm-loader.mjs"]

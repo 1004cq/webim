@@ -3,9 +3,41 @@ import argparse
 import hashlib
 import json
 import os
+import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
+import yaml
 from playwright.sync_api import sync_playwright, expect
+
+
+def apply_local_headers(page):
+    # Exercise Amplify's actual policy in the browser without deploying.
+    config = yaml.safe_load((Path(__file__).resolve().parents[1] / "customHttp.yml").read_text())
+    headers = {h["key"]: h["value"] for h in config["customHeaders"][0]["headers"]}
+
+    def serve(route):
+        response = route.fetch()
+        route.fulfill(response=response, headers={**response.headers, **headers})
+
+    # Chromium treats intercepted pages as public even on loopback.
+    # Limit the test permission to our local origin so /signal can connect.
+    if page.context.browser.browser_type.name == "chromium":
+        page.context.grant_permissions(["local-network-access"], origin="http://127.0.0.1:3000")
+    page.route("http://127.0.0.1:3000/**", serve)
+    page.add_init_script("""document.addEventListener('securitypolicyviolation', event => {
+        throw new Error('Unexpected CSP violation: ' + event.effectiveDirective)
+    })""")
+
+
+def wait_until(page, condition):
+    # Playwright's wait_for_function uses eval inside the page. Poll the
+    # browser from the test runner so CSP remains enforced for the app.
+    deadline = time.monotonic() + 15
+    while not page.evaluate(condition):
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Timed out waiting for {condition}")
+        page.wait_for_timeout(50)
 
 
 def confirm_codes(first, second):
@@ -71,13 +103,17 @@ def run(browser, site):
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("websocket", watch_socket)
         page.on("request", watch_request)
+        if not site:
+            apply_local_headers(page)
         response = page.goto(url)
         assert response.ok and urlsplit(page.url)[:2] == origin
-        if site:
-            assert "max-age=31536000" in response.headers.get("strict-transport-security", "")
-            assert "frame-ancestors 'none'" in response.headers.get("content-security-policy", "")
-            assert response.headers.get("referrer-policy") == "no-referrer"
-            assert response.headers.get("x-content-type-options") == "nosniff"
+        assert "max-age=31536000" in response.headers.get("strict-transport-security", "")
+        csp = response.headers.get("content-security-policy", "")
+        assert "frame-ancestors 'none'" in csp and "script-src 'self'" in csp
+        assert "'unsafe-inline'" not in csp and "'unsafe-eval'" not in csp
+        assert response.headers.get("referrer-policy") == "no-referrer"
+        assert response.headers.get("x-content-type-options") == "nosniff"
+        assert response.headers.get("x-frame-options") == "DENY"
         expect(page.locator(".pair")).to_be_visible()
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
         page.set_default_timeout(15000)
@@ -121,6 +157,12 @@ def run(browser, site):
     expect(guest.locator("#draft")).to_have_value("草稿")
     expect(guest.locator(".chat-head b")).to_have_text("Encrypted chat")
     expect(guest.locator(".bubble")).to_have_text(message)
+    expect(guest.locator(".bubble *")).to_have_count(0)
+    # A non-HTTP URL remains a text node, never a clickable link.
+    host.fill("#draft", "javascript:void(0)")
+    host.press("#draft", "Enter")
+    expect(guest.locator(".bubble").last).to_have_text("javascript:void(0)")
+    expect(guest.locator("a.bubble")).to_have_count(0)
     guest.fill("#draft", "收到，hello!")
     guest.press("#draft", "Enter")
     expect(host.locator(".bubble:not(.own)")).to_have_text("收到，hello!")
@@ -142,7 +184,7 @@ def run(browser, site):
     guest.set_input_files("#attachment", {
         "name": "screen.png", "mimeType": "image/png", "buffer": guest.screenshot(),
     })
-    host.wait_for_function("document.querySelector('.bubble img')?.naturalWidth > 0")
+    wait_until(host, "document.querySelector('.bubble img')?.naturalWidth > 0")
     guest.evaluate("""async () => {
         const canvas = document.createElement('canvas')
         const ctx = canvas.getContext('2d')
@@ -158,7 +200,7 @@ def run(browser, site):
         input.files = files.files
         input.dispatchEvent(new Event('change', {bubbles:true}))
     }""")
-    host.wait_for_function("document.querySelector('.bubble video')?.videoWidth > 0")
+    wait_until(host, "document.querySelector('.bubble video')?.videoWidth > 0")
     # A missing WebSocket listener must not produce a vacuous pass.
     fields = {
         "create": {"instance"}, "join": {"code", "claim", "instance", "attempt"},
@@ -258,6 +300,7 @@ def recovery(browser):
                 return send.call(this, bytes)
             }
         })()""")
+        apply_local_headers(page)
         page.goto("http://127.0.0.1:3000")
         page.wait_for_selector(".actions .primary")
         return page
@@ -316,19 +359,19 @@ def recovery(browser):
     # Reload the discarded host, switch twice, then finish the handshake.
     host, guest = start()
     host.evaluate("suspend()")
-    host.wait_for_function("socket.readyState === WebSocket.CLOSED")
+    wait_until(host, "socket.readyState === WebSocket.CLOSED")
     guest.click(".actions form button")
     expect(guest.locator(".waiting > p")).to_contain_text("Code accepted")
     guest.evaluate("suspend()")
-    guest.wait_for_function("socket.readyState === WebSocket.CLOSED")
+    wait_until(guest, "socket.readyState === WebSocket.CLOSED")
     host.reload()
-    host.wait_for_function("window.snapshot === 'offer'")
+    wait_until(host, "window.snapshot === 'offer'")
     host.evaluate("suspend()")
-    host.wait_for_function("socket.readyState === WebSocket.CLOSED")
+    wait_until(host, "socket.readyState === WebSocket.CLOSED")
     guest.evaluate("foreground()")
-    guest.wait_for_function("window.snapshot === 'answer'")
+    wait_until(guest, "window.snapshot === 'answer'")
     guest.evaluate("suspend()")
-    guest.wait_for_function("socket.readyState === WebSocket.CLOSED")
+    wait_until(guest, "socket.readyState === WebSocket.CLOSED")
     host.evaluate("foreground()")
     verify(host, guest)
 
@@ -337,7 +380,7 @@ def recovery(browser):
     host, guest = start()
     guest.evaluate("window.loseReply = true")
     guest.click(".actions form button")
-    guest.wait_for_function("window.lostReply")
+    wait_until(guest, "window.lostReply")
     guest.reload()
     verify(host, guest)
 
@@ -348,9 +391,9 @@ def recovery(browser):
         page.evaluate("window.holdReady = true")
     guest.click(".actions form button")
     for page in [host, guest]:
-        page.wait_for_function("window.keyExchanged")
+        wait_until(page, "window.keyExchanged")
         page.evaluate("foreground()")
-        page.wait_for_function("window.resumed")
+        wait_until(page, "window.resumed")
     host.evaluate("window.holdReady = false")
     guest.reload()
     verify(host, guest)

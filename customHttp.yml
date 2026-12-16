@@ -7,5 +7,19 @@ customHeaders:
         value: nosniff
       - key: Referrer-Policy
         value: no-referrer
+      - key: X-Frame-Options
+        value: DENY
       - key: Content-Security-Policy
-        value: "base-uri 'none'; frame-ancestors 'none'; object-src 'none'"
+        value: >-
+          default-src 'self';
+          script-src 'self' 'wasm-unsafe-eval';
+          script-src-elem 'self';
+          script-src-attr 'none';
+          style-src 'self';
+          connect-src 'self' wss: https:;
+          img-src 'self' blob: data:;
+          media-src 'self' blob:;
+          object-src 'none';
+          frame-ancestors 'none';
+          base-uri 'self';
+          form-action 'self'
