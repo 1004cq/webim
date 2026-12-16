@@ -138,14 +138,16 @@ export class Signaling {
     this.rooms = new Map()
     this.conns = new Map()
     this.turnCache = null
+    this.turnRequest = null
     this.createLog = new Map()
     this.turnUsage = { day: '', count: 0 }
     state.blockConcurrencyWhile(async () => {
-      const rooms = await state.storage.get('rooms')
+      const saved = await state.storage.get(['rooms', 'conns', 'turnUsage'])
+      const rooms = saved.get('rooms')
       if (rooms) this.rooms = new Map(Object.entries(rooms))
-      const conns = await state.storage.get('conns')
+      const conns = saved.get('conns')
       if (conns) this.conns = new Map(Object.entries(conns))
-      const turnUsage = await state.storage.get('turnUsage')
+      const turnUsage = saved.get('turnUsage')
       if (turnUsage) this.turnUsage = turnUsage
     })
   }
@@ -156,9 +158,13 @@ export class Signaling {
       if (entry.expiresAt <= time - 600) this.rooms.delete(code)
     for (const [id, conn] of this.conns)
       if (conn.expiresAt <= time) this.conns.delete(id)
-    await this.state.storage.put('rooms', Object.fromEntries(this.rooms))
-    await this.state.storage.put('conns', Object.fromEntries(this.conns))
-    await this.state.storage.put('turnUsage', this.turnUsage)
+    for (const [ip, hits] of this.createLog)
+      if (hits.at(-1) <= (time - 3600) * 1000) this.createLog.delete(ip)
+    // Both sides of a socket binding must survive a restart together.
+    await this.state.storage.put({
+      rooms: Object.fromEntries(this.rooms),
+      conns: Object.fromEntries(this.conns),
+    })
   }
 
   socket(id) {
@@ -179,6 +185,7 @@ export class Signaling {
 
   async iceServers() {
     const fallback = [{ urls: 'stun:stun.cloudflare.com:3478' }]
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return fallback
     // Bound TURN credential issuance: personal use is a handful of
     // sessions a day; past the cap, direct/STUN still works but no
     // new relay credentials are handed out until tomorrow (Beijing).
@@ -186,14 +193,21 @@ export class Signaling {
     if (this.turnUsage.day !== day) this.turnUsage = { day, count: 0 }
     if (this.turnUsage.count >= 200) return fallback
     this.turnUsage.count++
-    await this.persist()
+    // Count each delivery, including cache hits, before sharing a request.
+    await this.state.storage.put('turnUsage', this.turnUsage)
     if (this.turnCache && this.turnCache.until > Date.now()) return this.turnCache.servers
-    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return fallback
+    this.turnRequest ??= this.fetchTurn(fallback).finally(() => { this.turnRequest = null })
+    return this.turnRequest
+  }
+
+  async fetchTurn(fallback) {
     try {
       const res = await fetch(
         `https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`,
         {
           method: 'POST',
+          // Leave time for the signaling reply before the browser retries.
+          signal: AbortSignal.timeout(3000),
           headers: {
             Authorization: `Bearer ${this.env.TURN_KEY_API_TOKEN}`,
             'Content-Type': 'application/json',
@@ -290,7 +304,9 @@ export class Signaling {
     })
     this.conns.get(id).code = code
     await this.persist()
-    this.post(id, { type: 'created', code, token, expiresAt, rev: 0, iceServers: await this.iceServers() })
+    const iceServers = await this.iceServers()
+    if (this.rooms.get(code)?.host === id)
+      this.post(id, { type: 'created', code, token, expiresAt, rev: 0, iceServers })
   }
 
   async bind(id, data) {
@@ -304,13 +320,17 @@ export class Signaling {
       !this.idle(id)
     )
       return this.post(id, invalid)
+    // Hash before reading the room. No await between deciding who owns
+    // this single-use code and recording the binding and recovery claim.
+    const digest = type === 'join' && claim ? await claimDigest(claim) : undefined
+    if (!this.idle(id)) return this.post(id, invalid)
     const entry = this.rooms.get(code)
     const time = now()
     if (!entry || entry.completed || entry.expiresAt <= time) return this.post(id, expired)
     const joining = type === 'join' && !entry.peer
     let role
     if (type === 'join') {
-      if (entry.host === id || (!joining && !tokenEq(await claimDigest(claim), entry.peerClaim)))
+      if (entry.host === id || (!joining && !tokenEq(digest, entry.peerClaim)))
         return this.post(id, expired)
       role = 'peer'
     } else if (tokenEq(token, entry.hostToken)) role = 'host'
@@ -334,7 +354,7 @@ export class Signaling {
     entry.expiresAt = expiresAt
     entry.rev = rev
     entry.epoch = epoch
-    if (joining && claim) entry.peerClaim = await claimDigest(claim)
+    if (joining && digest) entry.peerClaim = digest
     if (restart) {
       delete entry.offer
       delete entry.answer
@@ -343,6 +363,8 @@ export class Signaling {
     await this.persist()
 
     const iceServers = await this.iceServers()
+    // A leave, replacement socket or completed handshake can win during TURN I/O.
+    if (this.rooms.get(code) !== entry || entry.completed || entry[role] !== id) return
     if (!other) return this.post(id, { type: 'created', code, token: secret, expiresAt, rev, iceServers })
     const state = { expiresAt, epoch, rev }
     const remote = this.conns.get(other)

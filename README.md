@@ -2,7 +2,7 @@
 
 无账号的双人加密聊天。一个浏览器创建 8 位连接码，另一个在 5 分钟内输入加入。连接后，请通过电话或当面逐组核对双方显示的 **安全码**。一致时双方点击「已核对安全码」才能发送消息和文件。如果不一致，立即断开。
 
-支持文字、独立的 HTTP(S) 网址卡片、文件下载、图片和视频预览。右上角提供浅色、暗色和跟随系统三种选项，默认跟随系统。首次打开时按浏览器语言显示简体中文或英文。点击右上角的 EN / 中文可随时切换，连接和草稿不会中断。localStorage 保存语言、外观偏好和配对期间的短期恢复凭据。
+支持文字、独立的 HTTP(S) 网址卡片、文件下载、图片和视频预览。首次打开时按浏览器语言显示简体中文或英文，外观跟随系统。打开右上角的「设置」可切换语言和外观，连接和草稿会保留。localStorage 保存语言、外观偏好和配对期间的短期恢复凭据。
 
 ## 同一台手机上配对
 
@@ -37,6 +37,18 @@ npm start
 
 在两个独立浏览器或隔离的浏览器上下文中打开[本地页面](http://127.0.0.1:3000) 即可配对。本地 Node 服务同时托管前端和同源的 `/signal` WebSocket，自动建表，和 Lambda 共用 `src/service.js`。本地不需要 AWS 凭据。修改前端后重新构建、刷新页面。跨设备访问请用 HTTPS 和 WSS。
 
+## 更新 Cloudflare Pages 前端
+
+在仓库根目录执行以下命令，复用现有的同域信令服务。
+
+```sh
+WEBIM_SIGNAL_URL=wss://webim.cq.je/signal bash scripts/amplify-build.sh
+```
+
+将 `frontend/dist` 的**内容**发布到现有 Pages 项目，确保根目录包含 `index.html`、`_headers` 和 `snippets/`。前端发布不会更新信令 Worker。保留现有 `/signal` 路由、`SIGNALING` Durable Object 绑定及存储。使用 TURN 时，凭据只配置在 Worker 的 `TURN_KEY_ID` 和 `TURN_KEY_API_TOKEN` 中。TURN 请求超时会回退到 STUN，依赖中继的网络可能无法连接。
+
+首页的 Open Graph 和 X 卡片使用同一张 1200 × 630 PNG。更换标志时，按 `scripts/share-card.html` 顶部说明重新渲染，并更新 `frontend/index.html` 和预览测试中的图片地址。发布后检查正式域名返回的 HTML 和 PNG，再刷新分享平台缓存。
+
 ## 部署到 AWS
 
 发布前请查阅 [上线检查清单](docs/launch-checklist.md)，其中包括本地预检、费用告警参数、部署后只读核查和两台设备的验收步骤。
@@ -52,7 +64,7 @@ sam deploy --guided
 
 1. 保存栈输出的 `WebSocketUrl`（形如 `wss://<api-id>.execute-api.<region>.amazonaws.com/prod`）。SAM 创建 API Gateway WebSocket、Lambda、两张按需计费的 DynamoDB 表，并启用 TTL。
 2. 在 Amplify Hosting 连接包含本项目的 Git 分支，使用仓库根目录的 `amplify.yml`。设置环境变量 `WEBIM_SIGNAL_URL` 为上一步的完整 URL。无需后端构建阶段或单页应用重写。
-3. 可选的 `WEBIM_ICE_SERVERS` 是 RTCIceServer 数组的 JSON，例如 `[{"urls":"stun:stun.kinesisvideo.us-west-2.amazonaws.com:443"}]`。线上默认用 us-east-1 的 Amazon Kinesis Video Streams STUN，本地默认不启用外部 STUN。部分企业网络、对称 NAT 和禁用 UDP 的浏览器可能需要支持 TCP/TLS 的 TURN。构建变量对客户端可见，禁止放长期凭据。生产 TURN 需另配短期凭据签发和刷新。
+3. 可选的 `WEBIM_ICE_SERVERS` 是 RTCIceServer 数组的 JSON，例如 `[{"urls":"stun:stun.cloudflare.com:3478"}]`。线上默认使用 Cloudflare STUN，本地默认不启用外部 STUN。配对时优先使用信令服务下发的非空服务器列表。部分企业网络、对称 NAT 和禁用 UDP 的浏览器可能需要支持 TCP/TLS 的 TURN。构建变量对客户端可见，禁止放长期凭据。
 4. 触发构建。Amplify 发布 `frontend/dist`。变量在编译时注入，修改后须重新部署。在两台设备打开 HTTPS 地址，确认安全码一致，双向发送文字、图片及文件，再用旧码验证拒绝加入。
 
 删除测试环境时，在 Amplify 删除应用并在 signaling 目录执行 `sam delete --stack-name <栈名>`。上线前根据预期并发调整路由限流和费用告警。匿名信令端点应保持请求正文跟踪关闭。
@@ -86,6 +98,7 @@ Amplify 从仓库根目录的 `customHttp.yml` 读取响应头。脚本和样式
 ```sh
 (cd frontend && cargo fmt --check && cargo test --locked)
 (cd signaling && npm test)
+node --test tests/*.test.mjs
 python -m pip install playwright pyyaml
 python -m playwright install chromium --only-shell
 python tests/e2e.py

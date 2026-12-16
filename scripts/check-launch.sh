@@ -13,7 +13,7 @@ if curl --silent --max-time 2 http://127.0.0.1:3000/ >/dev/null; then
   exit 1
 fi
 
-node --test tests/amplify-env.test.mjs
+node --test tests/*.test.mjs
 cfn-lint -r us-east-1 -t infra/billing-alarm.yaml
 (
   cd signaling
