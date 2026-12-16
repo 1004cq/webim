@@ -1,6 +1,8 @@
 """Check the SAM build output and hosting settings locally, without AWS API calls."""
 import re
+import struct
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 import yaml
@@ -8,6 +10,19 @@ import yaml
 
 def config(path):
     return yaml.safe_load((Path(__file__).resolve().parents[1] / path).read_text())
+
+
+class PageMetadata(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta":
+            attrs = dict(attrs)
+            key = attrs.get("property") or attrs.get("name")
+            if key:
+                self.tags[key] = attrs.get("content")
 
 
 class LaunchSettings(unittest.TestCase):
@@ -56,6 +71,26 @@ class LaunchSettings(unittest.TestCase):
         self.assertEqual(policy["connect-src"], {"'self'", "wss:", "https:"})
         self.assertEqual(policy["img-src"], {"'self'", "blob:", "data:"})
         self.assertEqual(policy["media-src"], {"'self'", "blob:"})
+
+    def test_share_preview(self):
+        # Link preview crawlers read the initial HTML without executing WebAssembly.
+        dist = Path(__file__).resolve().parents[1] / "frontend/dist"
+        parser = PageMetadata()
+        parser.feed((dist / "index.html").read_text().split("</head>")[0])
+        meta = parser.tags
+        self.assertEqual(meta["og:url"], "https://webim.cq.je/")
+        self.assertEqual(meta["og:title"], "webim · Private chat")
+        self.assertTrue(meta["og:description"])
+        self.assertEqual(meta["twitter:card"], "summary_large_image")
+        for key in ("title", "description", "image", "image:alt"):
+            self.assertEqual(meta["twitter:" + key], meta["og:" + key])
+        self.assertEqual(meta["og:image"], meta["og:url"] + "share.png")
+        self.assertEqual(meta["og:image:type"], "image/png")
+        png = (dist / "share.png").read_bytes()
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        size = struct.unpack_from(">II", png, 16)
+        self.assertEqual(size, (1200, 630))
+        self.assertEqual(size, (int(meta["og:image:width"]), int(meta["og:image:height"])))
 
     def test_release_scripts(self):
         # Check Trunk and wasm-bindgen output as well as the hand-written JS.
