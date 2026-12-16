@@ -107,16 +107,65 @@ strong { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; user-
 .error { margin-top: 18px }
 dialog { width: min(92vw, 430px); color: var(--ink); padding: 28px }
 dialog::backdrop { background: #0006; backdrop-filter: blur(4px) }
-#settings { padding: 0 22px 24px }
-#settings .info-heading { margin: 0 -22px 22px }
-fieldset { padding: 0; min-width: 0; margin: 0; border: 0 }
-fieldset + fieldset { margin-top: 22px }
-legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 10px }
-.languages, .themes { display: flex; gap: 8px }
-#settings .outline { flex: 1; font-size: 14px; padding: 0 2px; min-height: 48px; font-weight: 500 }
-#settings [aria-pressed="true"] { color: var(--panel); background: var(--ink); border-color: var(--ink) }
-#settings .themes button { flex-direction: column; min-height: 84px }
-.themes svg { width: 22px; height: 22px }
+/* A native dialog for keyboard/focus behavior, styled as a sheet on phones. */
+#settings {
+  width: min(calc(100% - 32px), 384px);
+  max-height: calc(100dvh - 32px);
+  padding: 16px 18px 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 20px 70px #0003;
+}
+#settings::backdrop { background: #0007; backdrop-filter: none }
+#settings .info-heading { justify-content: space-between; padding: 0; margin-bottom: 12px; border: 0 }
+#settings .info-heading h2 { font-size: 19px }
+#settings .info-heading button { color: var(--ink); background: var(--soft); border-radius: 12px }
+#settings .info-heading svg { width: 18px; height: 18px }
+#settings button:focus-visible { outline-width: 1px; outline-offset: -3px }
+#settings fieldset { padding: 0; min-width: 0; margin: 0; border: 0 }
+#settings fieldset + fieldset { margin-top: 15px }
+#settings legend { color: var(--muted); font-size: 12px; font-weight: 650; padding: 0 2px; margin-bottom: 6px }
+#settings :is(.languages, .themes) {
+  display: grid;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--soft);
+}
+#settings .outline {
+  justify-content: flex-start;
+  min-height: 46px;
+  padding-inline: 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
+  font-size: 14px;
+  font-weight: 500;
+}
+#settings .outline svg { width: 17px; height: 17px; color: var(--muted) }
+#settings .outline[aria-pressed="true"] { background: var(--panel); border-color: var(--line) }
+#settings .outline::after {
+  content: "";
+  flex: none;
+  width: 8px; height: 4px;
+  margin-inline: auto 3px;
+  border: solid currentColor; border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+  visibility: hidden;
+}
+#settings .outline[aria-pressed="true"]::after { visibility: visible }
+@media (max-width: 600px) {
+  #settings {
+    inset: auto 0 0;
+    width: 100%; max-width: none; margin: 0;
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top)));
+    padding: 12px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    border-radius: 24px 24px 0 0;
+    border-bottom: 0;
+  }
+}
 body:has(dialog[open]) { overflow: hidden }
 .info-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 6px; width: 100% }
 .info-links button { font-size: 13px; font-weight: 500; min-height: 44px; min-width: 44px }
@@ -226,9 +275,7 @@ progress { flex: 1; width: 0; accent-color: var(--ink); height: 10px }
   .choices input::placeholder { font-size: 14px }
   .ticket strong { letter-spacing: .05em }
   .actions { padding: 18px }
-  .privacy, #settings .outline { font-size: 12px }
-  #settings { padding-inline: 16px }
-  #settings .info-heading { margin-inline: -16px }
+  .privacy { font-size: 12px }
 }
 @media (min-width: 640px) {
   header { padding-block: 18px }

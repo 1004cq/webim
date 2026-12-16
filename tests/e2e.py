@@ -97,6 +97,28 @@ def choose_setting(page, selector):
     expect(dialog).to_be_hidden()
 
 
+def check_settings_layout(browser):
+    for width, height in [(320, 568), (390, 844), (844, 390), (1200, 820)]:
+        page = browser.new_page(viewport={"width": width, "height": height},
+                                locale="zh-CN", reduced_motion="reduce")
+        apply_local_headers(page)
+        page.goto("http://127.0.0.1:3000")
+        trigger = page.locator(".settings")
+        trigger.click()
+        dialog = page.locator("#settings")
+        expect(dialog).to_be_visible()
+        assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth")
+        box = dialog.bounding_box()
+        assert box["height"] <= height
+        if width <= 600:
+            assert abs(box["y"] + box["height"] - height) <= 1
+        else:
+            assert abs(box["y"] + box["height"] / 2 - height / 2) <= 2
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        page.close()
+
+
 def check_information(page, titles):
     links = page.locator("footer .info-links button")
     expect(links).to_have_text(titles)
@@ -489,6 +511,7 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch()
     if not args.url:
         check_startup_retry(browser)
+        check_settings_layout(browser)
     run(browser, args.url)
     if not args.url:
         recovery(browser)
