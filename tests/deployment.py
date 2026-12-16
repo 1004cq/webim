@@ -92,6 +92,13 @@ class LaunchSettings(unittest.TestCase):
         self.assertEqual(size, (1200, 630))
         self.assertEqual(size, (int(meta["og:image:width"]), int(meta["og:image:height"])))
 
+    def test_pages_headers(self):
+        dist = Path(__file__).resolve().parents[1] / "frontend/dist"
+        lines = (dist / "_headers").read_text().splitlines()
+        self.assertEqual(lines[0], "/*")
+        expected = config("customHttp.yml")["customHeaders"][0]["headers"]
+        self.assertEqual(lines[1:], [f"  {h['key']}: {h['value']}" for h in expected])
+
     def test_release_scripts(self):
         # Check Trunk and wasm-bindgen output as well as the hand-written JS.
         dist = Path(__file__).resolve().parents[1] / "frontend/dist"

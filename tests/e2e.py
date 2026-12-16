@@ -118,6 +118,19 @@ def check_information(page, titles):
         expect(dialog).to_be_hidden()
 
 
+def check_startup_retry(browser):
+    page = browser.new_page(locale="zh-CN")
+    apply_local_headers(page)
+    page.route("**/*.wasm", lambda route: route.abort())
+    page.goto("http://127.0.0.1:3000")
+    expect(page.get_by_role("link", name="重新加载")).to_be_visible()
+    page.unroute("**/*.wasm")
+    page.get_by_role("link", name="重新加载").click()
+    expect(page.locator(".pair")).to_be_visible()
+    expect(page.locator("#startup")).to_have_count(0)
+    page.close()
+
+
 def run(browser, site):
     url = site or "http://127.0.0.1:3000"
     origin = urlsplit(url)[:2]
@@ -216,6 +229,14 @@ def run(browser, site):
     expect(host.locator(".bubble b")).to_contain_text("example.org")
 
     data = os.urandom(2**21 + 17)
+    host.evaluate("""() => {
+        window.fileReads = 0
+        const slice = File.prototype.slice
+        File.prototype.slice = function(...args) {
+            window.fileReads++
+            return slice.apply(this, args)
+        }
+    }""")
     host.set_input_files("#attachment", {
         "name": "sample.bin", "mimeType": "application/octet-stream", "buffer": data,
     })
@@ -225,6 +246,13 @@ def run(browser, site):
     download = event.value
     assert download.suggested_filename == "sample.bin"
     assert hashlib.sha256(download.path().read_bytes()).digest() == hashlib.sha256(data).digest()
+    assert 0 < host.evaluate("window.fileReads") <= 10
+    with guest.expect_download() as event:
+        host.set_input_files("#attachment", {
+            "name": "empty.txt", "mimeType": "text/plain", "buffer": b"",
+        })
+        guest.locator('a[download="empty.txt"]').click()
+    assert event.value.path().stat().st_size == 0
 
     guest.set_input_files("#attachment", {
         "name": "screen.png", "mimeType": "image/png", "buffer": guest.screenshot(),
@@ -459,6 +487,8 @@ if args.url is not None:
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch()
+    if not args.url:
+        check_startup_retry(browser)
     run(browser, args.url)
     if not args.url:
         recovery(browser)

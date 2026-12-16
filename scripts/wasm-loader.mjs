@@ -11,5 +11,14 @@ const wasm = js.replace(/\.js$/, '_bg.wasm')
 if (!existsSync(join(dir, wasm))) throw new Error('Missing matching WASM binary')
 
 writeFileSync(join(dir, 'start-' + js), `import init from './${js}'
-await init({ module_or_path: new URL('./${wasm}', import.meta.url) })
+const startup = document.getElementById('startup')
+try {
+  await init({ module_or_path: new URL('./${wasm}', import.meta.url) })
+  startup.remove()
+} catch (error) {
+  startup.querySelector('p[lang="en"]').textContent = 'Could not load webim.'
+  startup.querySelector('p[lang="zh-CN"]').textContent = 'webim 加载失败。'
+  startup.querySelector('a').hidden = false
+  throw error
+}
 `)

@@ -30,6 +30,13 @@ window.setEnglish = en => {
   try { localStorage.setItem('webim.language', root.lang) } catch {}
 }
 
+// Offer a manual retry even if the WASM or its loader never arrives.
+// Never auto-reload a slow connection or interrupt a recovered session.
+setTimeout(() => {
+  const retry = document.querySelector('#startup a')
+  if (retry) retry.hidden = false
+}, 10000)
+
 // Safari can shrink only the visual viewport while the keyboard is open.
 const viewport = window.visualViewport
 function fitChat() {
