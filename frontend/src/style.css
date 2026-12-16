@@ -65,7 +65,7 @@ header { width: min(100%, 1440px); margin: 0 auto; padding: 10px clamp(12px, 5vw
 }
 main { flex: 1; display: grid; place-items: center; padding: 12px 16px; min-width: 0 }
 footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
-  font-size: 12px; gap: 6px 14px; padding: 18px 10px max(22px, env(safe-area-inset-bottom)) }
+  font-size: 12px; gap: 4px 14px; padding: 16px 10px max(8px, env(safe-area-inset-bottom)) }
 footer span { gap: 5px }
 footer svg { width: 15px; height: 15px }
 
@@ -108,6 +108,34 @@ strong { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; user-
 .error { margin-top: 18px }
 dialog { width: min(92vw, 430px); color: var(--ink); padding: 28px }
 dialog::backdrop { background: #0007 }
+body:has(dialog[open]) { overflow: hidden }
+.info-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 6px; width: 100% }
+.info-links button { font-size: 13px; font-weight: 500; min-height: 44px; min-width: 44px }
+.info-links button:hover { text-decoration: underline; text-underline-offset: 4px }
+dialog .info-links { margin: 0 0 12px; border-top: 1px solid var(--line); padding-top: 8px }
+#information { width: min(94vw, 560px); max-height: 86dvh; padding: 0; overflow: hidden }
+#information[open] { display: flex; flex-direction: column }
+.info-heading { flex: none; justify-content: space-between; padding: 10px 12px 10px 22px;
+  border-bottom: 1px solid var(--line) }
+.info-heading button { width: 44px; min-height: 44px; border-radius: 50% }
+.info-body { overflow: auto; overscroll-behavior: contain; padding: 4px 22px 10px; line-height: 1.65 }
+.info-body:focus-visible { outline: 2px solid var(--edge); outline-offset: -3px }
+.info-body section { padding: 16px 0 }
+.info-body h3, .info-body summary { font-size: 16px; font-weight: 600; margin: 0 }
+.info-body section + section, .info-body details + details { border-top: 1px solid var(--line) }
+.info-body summary { display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  cursor: pointer; min-height: 52px; padding: 12px 0; list-style: none }
+.info-body summary::-webkit-details-marker { display: none }
+.info-body summary::after { content: "+"; color: var(--muted); font-size: 20px; font-weight: 400 }
+.info-body details[open] summary::after { content: "−" }
+.info-body details p { margin: 0 0 16px }
+@media (max-width: 374px) {
+  dialog { padding: 18px }
+  .info-links { gap: 0 }
+  .info-links button { font-size: 12px }
+  .info-body { padding-inline: 16px }
+  .info-heading { padding-left: 16px }
+}
 ol { padding-left: 20px }
 li { margin-bottom: 14px }
 
@@ -189,7 +217,7 @@ progress { flex: 1; width: 0; accent-color: var(--ink); height: 10px }
   .divider::before, .divider::after { width: 1px }
   .choice h2 { font-size: 22px; gap: 10px }
   .choice p { margin: 10px 0 24px }
-  footer { padding-block: 32px; gap: 32px; font-size: 14px }
+  footer { padding-block: 24px 12px; gap: 8px 32px; font-size: 14px }
   main:has(.chat:not([hidden])) { padding: 6px 28px 32px }
   .chat { border: 1px solid var(--line); border-radius: 22px }
   .chat-head { padding: 18px 24px }

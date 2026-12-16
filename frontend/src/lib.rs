@@ -1,5 +1,6 @@
 mod crypto;
 mod i18n;
+mod information;
 use i18n::Language;
 
 use crypto::Session;
@@ -62,6 +63,7 @@ fn App() -> impl IntoView {
     let (verification, set_verification) = signal(String::new());
     let (upload, set_upload) = signal(String::new());
     let (download, set_download) = signal(String::new());
+    let information = information::Information::new(lang);
     let help = NodeRef::<leptos::html::Dialog>::new();
     let chatting = move || phase.get() == "ready";
     let locked = move || !chatting() || verification.get() != "unlocked";
@@ -267,17 +269,20 @@ fn App() -> impl IntoView {
         <footer>
             <span><Icon path=LOCK/>{tr("端到端加密", "End-to-end encrypted")}</span>
             <span><Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2"/>{tr("一次性连接码", "One-time codes")}</span>
-            <span><Icon path="M3 3l18 18M6 8a5 5 0 0 0 1 10h10M9 5a7 7 0 0 1 10 6 4 4 0 0 1 2 5"/>{tr("无云端记录", "No cloud history")}</span>
+            <span><Icon path="M3 3l18 18M6 8a5 5 0 0 0 1 10h10M9 5a7 7 0 0 1 10 6 4 4 0 0 1 2 5"/>{tr("不存聊天记录", "No chat history")}</span>
+            {information.links()}
         </footer>
-        <dialog node_ref=help>
-            <h2>{tr("使用说明", "Help")}</h2>
+        <dialog node_ref=help aria-labelledby="help-title">
+            <h2 id="help-title">{tr("使用说明", "Help")}</h2>
             <ol>
                 <li>{tr("一方创建连接码，另一方在 5 分钟内输入并加入。每个码只能使用一次。", "Create a code and share it with the other person. They have 5 minutes to join. Each code works once.")}</li>
                 <li>{tr("通过电话或当面核对安全码。一致时双方点击确认，不一致时立即断开。", "Compare safety codes by phone or in person. Both people must confirm a match. Disconnect if the codes differ.")}</li>
                 <li>{tr("可发送文字、网址或最大 64 MiB 的文件。传输时请保持页面打开。", "Send messages, links and files up to 64 MiB each. Keep this page open during transfers.")}</li>
                 <li>{tr("断开或刷新会清空本页聊天。已下载的文件仍保留在设备上。", "Disconnecting or refreshing clears the chat. Downloads stay on your device.")}</li>
             </ol>
+            {information.links()}
             <form method="dialog"><button class="primary">{tr("知道了", "Got it")}</button></form>
         </dialog>
+        {information.dialog()}
     }
 }
