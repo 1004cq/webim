@@ -55,14 +55,28 @@ button:active:enabled, .attach:active { transform: scale(.97) }
 
 /* Keep the top bar the same size in both languages. */
 header { width: min(100%, 1344px); margin: 0 auto; padding: 10px clamp(16px, 5vw, 64px);
-  display: flex; align-items: center; justify-content: space-between }
-.brand { gap: 9px; font: bold 24px Arial, sans-serif; letter-spacing: -1.3px }
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "brand tools preferences"; align-items: center; gap: 8px }
+.brand { grid-area: brand; gap: 9px; font: bold 24px Arial, sans-serif; letter-spacing: -1.3px }
 .brand img { width: 48px; aspect-ratio: 844 / 608 }
 [data-theme="dark"] :is(.brand, .art, #startup) img { filter: invert(1) }
-.tools { gap: 2px }
+.tools { grid-area: tools; gap: 2px }
 .tools button, .attach { min-width: 44px; min-height: 44px; font-size: 14px; font-weight: 500 }
 .tools button { color: var(--ink); padding: 0 10px }
 .tools svg { width: 21px; height: 21px }
+.preferences { grid-area: preferences; display: flex; flex-wrap: wrap; gap: 8px }
+.preference-group { display: flex; gap: 2px; padding: 2px; background: var(--soft);
+  border: 1px solid var(--line); border-radius: 14px }
+.preference-group button { min-width: 44px; min-height: 44px; border-radius: 10px;
+  padding-inline: 8px; font-size: 13px; font-weight: 620 }
+.preference-group button[aria-pressed="true"] { background: var(--panel); color: var(--ink);
+  border-color: var(--edge) }
+.preference-group button:focus-visible { outline-offset: -3px }
+.preference-group svg { width: 17px; height: 17px }
+@media (max-width: 600px) {
+  header { grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand tools" "preferences preferences"; row-gap: 4px }
+}
 main { flex: 1; display: grid; place-items: center; padding: 20px; min-width: 0 }
 footer { padding: 6px 12px max(12px, env(safe-area-inset-bottom)) }
 
@@ -107,16 +121,6 @@ strong { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace; user-
 .error { margin-top: 18px }
 dialog { width: min(92vw, 430px); color: var(--ink); padding: 28px }
 dialog::backdrop { background: #0006; backdrop-filter: blur(4px) }
-#settings { padding: 0 22px 24px }
-#settings .info-heading { margin: 0 -22px 22px }
-fieldset { padding: 0; min-width: 0; margin: 0; border: 0 }
-fieldset + fieldset { margin-top: 22px }
-legend { font-size: 14px; font-weight: 600; padding: 0; margin-bottom: 10px }
-.languages, .themes { display: flex; gap: 8px }
-#settings .outline { flex: 1; font-size: 14px; padding: 0 2px; min-height: 48px; font-weight: 500 }
-#settings [aria-pressed="true"] { color: var(--panel); background: var(--ink); border-color: var(--ink) }
-#settings .themes button { flex-direction: column; min-height: 84px }
-.themes svg { width: 22px; height: 22px }
 body:has(dialog[open]) { overflow: hidden }
 .info-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 6px; width: 100% }
 .info-links button { font-size: 13px; font-weight: 500; min-height: 44px; min-width: 44px }
@@ -226,9 +230,7 @@ progress { flex: 1; width: 0; accent-color: var(--ink); height: 10px }
   .choices input::placeholder { font-size: 14px }
   .ticket strong { letter-spacing: .05em }
   .actions { padding: 18px }
-  .privacy, #settings .outline { font-size: 12px }
-  #settings { padding-inline: 16px }
-  #settings .info-heading { margin-inline: -16px }
+  .privacy { font-size: 12px }
 }
 @media (min-width: 640px) {
   header { padding-block: 18px }

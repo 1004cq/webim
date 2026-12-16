@@ -85,16 +85,34 @@ def confirm_codes(first, second):
 
 
 def choose_setting(page, selector):
-    page.click(".settings")
-    dialog = page.locator("#settings")
-    expect(dialog).to_be_visible()
-    expect(dialog.locator('[aria-pressed="true"]')).to_have_count(2)
-    option = dialog.locator(selector)
+    preferences = page.locator("header .preferences")
+    expect(preferences).to_be_visible()
+    expect(preferences.locator('[aria-pressed="true"]')).to_have_count(2)
+    option = preferences.locator(selector)
     option.click()
     expect(option).to_have_attribute("aria-pressed", "true")
-    expect(dialog.locator('[aria-pressed="true"]')).to_have_count(2)
-    dialog.locator(".info-heading button").click()
-    expect(dialog).to_be_hidden()
+    expect(preferences.locator('[aria-pressed="true"]')).to_have_count(2)
+
+
+def check_settings_layout(browser):
+    for width, height in [(320, 568), (390, 844), (844, 390), (1200, 820)]:
+        page = browser.new_page(viewport={"width": width, "height": height},
+                                locale="zh-CN", reduced_motion="reduce")
+        apply_local_headers(page)
+        page.goto("http://127.0.0.1:3000")
+        preferences = page.locator("header .preferences")
+        expect(preferences.locator("button")).to_have_count(5)
+        for option in preferences.locator("button").all():
+            box = option.bounding_box()
+            assert box["x"] >= 0 and box["x"] + box["width"] <= width
+            assert box["width"] >= 44 and box["height"] >= 44
+        choose_setting(page, 'button[lang="en"]')
+        choose_setting(page, 'button[data-mode="dark"]')
+        expect(page.locator("dialog[open]")).to_have_count(0)
+        page.reload()
+        expect(preferences.locator('button[lang="en"]')).to_have_attribute("aria-pressed", "true")
+        expect(preferences.locator('button[data-mode="dark"]')).to_have_attribute("aria-pressed", "true")
+        page.close()
 
 
 def check_information(page, titles):
@@ -489,6 +507,7 @@ with sync_playwright() as pw:
     browser = pw.chromium.launch()
     if not args.url:
         check_startup_retry(browser)
+        check_settings_layout(browser)
     run(browser, args.url)
     if not args.url:
         recovery(browser)

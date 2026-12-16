@@ -48,14 +48,12 @@ const CONNECTION_ART: &str = "connection.svg";
 const LOCK: &str =
     "M6 10h12q2 0 2 2v8q0 2-2 2H6q-2 0-2-2v-8q0-2 2-2ZM7 10V7a5 5 0 0 1 10 0v3M12 15v2";
 const SHIELD: &str = "M12 2 3.5 5.5V11c0 5 4 9 8.5 11 4.5-2 8.5-6 8.5-11V5.5ZM8.5 12l2.5 2.5 5-5";
-const CLOSE: &str = "M6 6l12 12M18 6 6 18";
 const ARROW: &str = "M4 12h16m-7-7 7 7-7 7";
 
 #[component]
 fn App() -> impl IntoView {
     let lang = RwSignal::new(Language::new(is_english()));
     let tr = move |zh: &'static str, en: &'static str| move || lang.get().choose(zh, en);
-    let settings = NodeRef::<leptos::html::Dialog>::new();
     let mode = RwSignal::new(theme_mode());
     let (phase, set_phase) = signal(String::from("idle"));
     let (info, set_info) = signal(String::new());
@@ -154,11 +152,34 @@ fn App() -> impl IntoView {
                     <Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2Q12 12 12 14M12 17v.1"/>
                     {tr("帮助", "Help")}
                 </button>
-                <button class="plain settings" aria-label=tr("设置", "Settings") aria-haspopup="dialog" aria-controls="settings"
-                    on:click=move |_| {let _ = settings.get_untracked().unwrap().show_modal();}>
-                    <Icon path="M3 7h3m6 0h9M3 17h9m6 0h3M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/>
-                    {tr("设置", "Settings")}
-                </button>
+            </div>
+            <div class="preferences">
+                <div class="preference-group" role="group" aria-label=tr("语言", "Language")>
+                    {[(false, "中文", "简体中文", "zh-CN"), (true, "EN", "English", "en")].into_iter().map(|(english, label, name, locale)| view! {
+                        <button type="button" class="plain" lang=locale aria-label=name title=name
+                            aria-pressed=move || (lang.get().english() == english).to_string()
+                            on:click=move |_| {
+                                set_english(english);
+                                lang.set(Language::new(english));
+                            }>{label}</button>
+                    }).collect_view()}
+                </div>
+                <div class="preference-group" role="group" aria-label=tr("外观", "Appearance")>
+                    {[
+                        ("light", "浅色", "Light", "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"),
+                        ("dark", "深色", "Dark", "M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z"),
+                        ("auto", "跟随系统", "System", "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 2v20"),
+                    ].into_iter().map(|(key, zh, en, icon)| view! {
+                        <button type="button" class="plain" data-mode=key aria-label=tr(zh, en) title=tr(zh, en)
+                            aria-pressed=move || (mode.get() == key).to_string()
+                            on:click=move |_| {
+                                select_theme(key);
+                                mode.set(key.to_string());
+                            }>
+                            <Icon path=icon/>
+                        </button>
+                    }).collect_view()}
+                </div>
             </div>
         </header>
         <main>
@@ -253,44 +274,6 @@ fn App() -> impl IntoView {
         <footer>
             {information.links()}
         </footer>
-        <dialog id="settings" node_ref=settings aria-labelledby="settings-title">
-            <form method="dialog" class="info-heading">
-                <h2 id="settings-title">{tr("设置", "Settings")}</h2>
-                <button class="plain" aria-label=tr("关闭", "Close")><Icon path=CLOSE/></button>
-            </form>
-            <fieldset>
-                <legend>{tr("语言", "Language")}</legend>
-                <div class="languages">
-                    {[(false, "简体中文"), (true, "English")].into_iter().map(|(english, label)| view! {
-                        <button class="outline" lang=if english {"en"} else {"zh-CN"}
-                            aria-pressed=move || (lang.get().english() == english).to_string()
-                            on:click=move |_| {
-                                set_english(english);
-                                lang.set(Language::new(english));
-                            }>{label}</button>
-                    }).collect_view()}
-                </div>
-            </fieldset>
-            <fieldset>
-                <legend>{tr("外观", "Appearance")}</legend>
-                <div class="themes">
-                    {[
-                        ("light", "浅色", "Light", "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"),
-                        ("dark", "深色", "Dark", "M21 13A9 9 0 1 1 11 3a7.5 7.5 0 0 0 10 10Z"),
-                        ("auto", "跟随系统", "System", "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 2v20"),
-                    ].into_iter().map(|(key, zh, en, icon)| view! {
-                        <button class="outline" data-mode=key
-                            aria-pressed=move || (mode.get() == key).to_string()
-                            on:click=move |_| {
-                                select_theme(key);
-                                mode.set(key.to_string());
-                            }>
-                            <Icon path=icon/>{tr(zh, en)}
-                        </button>
-                    }).collect_view()}
-                </div>
-            </fieldset>
-        </dialog>
         <dialog node_ref=help aria-labelledby="help-title">
             <h2 id="help-title">{tr("使用说明", "Help")}</h2>
             <ol>
