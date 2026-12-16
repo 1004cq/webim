@@ -84,6 +84,27 @@ def confirm_codes(first, second):
     return code
 
 
+def check_information(page, titles):
+    links = page.locator("footer .info-links button")
+    expect(links).to_have_text(titles)
+    dialog = page.locator("#information")
+    for index, title in enumerate(titles):
+        links.nth(index).click()
+        expect(dialog).to_be_visible()
+        expect(dialog.locator("h2")).to_have_text(title)
+        if index == 0:
+            question = dialog.locator("details").first
+            question.locator("summary").click()
+            expect(question.locator("p")).to_be_visible()
+        elif index == 1:
+            expect(dialog).to_contain_text("Cloudflare")
+        else:
+            expect(dialog.locator("section").last).to_be_visible()
+        assert dialog.locator(".info-body").evaluate("el => el.scrollWidth <= el.clientWidth")
+        dialog.locator("button").click()
+        expect(dialog).to_be_hidden()
+
+
 def run(browser, site):
     url = site or "http://127.0.0.1:3000"
     origin = urlsplit(url)[:2]
@@ -120,6 +141,8 @@ def run(browser, site):
 
     expect(host.locator("h1")).to_have_text("Private chat")
     expect(guest.locator("h1")).to_have_text("私密直连")
+    check_information(host, ["FAQ", "Privacy Policy", "Disclaimer"])
+    check_information(guest, ["常见问题", "隐私政策", "免责声明"])
     host.click(".language")
     host.reload()
     expect(host.locator("html")).to_have_attribute("lang", "zh-CN")
@@ -154,6 +177,14 @@ def run(browser, site):
     guest.click(".dark")
     guest.fill("#draft", "草稿")
     guest.click(".language")
+    guest.click(".help")
+    help_dialog = guest.locator('dialog[aria-labelledby="help-title"]')
+    help_dialog.get_by_role("button", name="Privacy Policy").click()
+    expect(guest.locator("#info-title")).to_have_text("Privacy Policy")
+    guest.keyboard.press("Escape")
+    expect(guest.locator("#information")).to_be_hidden()
+    expect(help_dialog).to_be_visible()
+    help_dialog.locator(".primary").click()
     expect(guest.locator("#draft")).to_have_value("草稿")
     expect(guest.locator(".chat-head b")).to_have_text("Encrypted chat")
     expect(guest.locator(".bubble")).to_have_text(message)
