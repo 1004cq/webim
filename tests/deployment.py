@@ -84,9 +84,9 @@ class LaunchSettings(unittest.TestCase):
         self.assertEqual(meta["twitter:card"], "summary_large_image")
         for key in ("title", "description", "image", "image:alt"):
             self.assertEqual(meta["twitter:" + key], meta["og:" + key])
-        self.assertEqual(meta["og:image"], meta["og:url"] + "share.png")
+        self.assertEqual(meta["og:image"], meta["og:url"] + "share-ink.png")
         self.assertEqual(meta["og:image:type"], "image/png")
-        png = (dist / "share.png").read_bytes()
+        png = (dist / "share-ink.png").read_bytes()
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         size = struct.unpack_from(">II", png, 16)
         self.assertEqual(size, (1200, 630))
