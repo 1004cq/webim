@@ -6,7 +6,9 @@ const CONTROL = 0,
   MESSAGE = 1,
   FILE = 2
 const LIMIT = 64 * 1024 * 1024,
-  CHUNK = 16 * 1024 - 16
+  CHUNK = 16 * 1024 - 16,
+  READ_SIZE = 16 * CHUNK,
+  HIGH_WATER = 512 * 1024
 let current
 
 // A pending ticket is a bearer secret. Never persist SDP, keys, counters
@@ -365,12 +367,17 @@ function publish(s, pc, snapshot = false) {
 
 export async function copy(code) {
   const s = current
+  if (!s || s.ready || code !== s.code) return
   try {
     await navigator.clipboard.writeText(code)
-    s.copied = true
-    if (s === current) s.notify('timer', 'copied')
   } catch {
-    if (s === current) s.notify('error', 'manual')
+    if (pairing(s) && !s.epoch) s.notify('error', 'manual')
+    return
+  }
+  if (pairing(s) && !s.epoch) {
+    s.copied = true
+    s.notify('error', '')
+    tick(s)
   }
 }
 
@@ -517,9 +524,9 @@ export function send_text() {
   }
 }
 
-async function writable(channel) {
-  if (channel.bufferedAmount <= 512 * 1024) return
-  await new Promise((resolve, reject) => {
+function waitForDrain(channel) {
+  if (channel.readyState !== 'open') throw Error()
+  return new Promise((resolve, reject) => {
     const done = () => {
       channel.removeEventListener('bufferedamountlow', done)
       channel.removeEventListener('close', done)
@@ -528,6 +535,16 @@ async function writable(channel) {
     channel.addEventListener('bufferedamountlow', done)
     channel.addEventListener('close', done)
   })
+}
+
+function progress(s, direction, size) {
+  let last = -1
+  return (bytes) => {
+    const percent = Math.floor((bytes * 100) / size)
+    if (percent === last) return
+    last = percent
+    s.notify(direction, direction + ':' + percent + '%')
+  }
 }
 
 export async function send_file() {
@@ -542,13 +559,21 @@ export async function send_file() {
   s.notify('upload', 'sending')
   try {
     const { name, size, type } = file
-    await writable(s.channels[FILE])
+    const channel = s.channels[FILE]
+    const report = progress(s, 'upload', size)
+    if (channel.bufferedAmount > HIGH_WATER) await waitForDrain(channel)
     send(s, FILE, encoder.encode(JSON.stringify({ name, size, type })))
-    for (let offset = 0; offset < size; offset += CHUNK) {
-      await writable(s.channels[FILE])
-      const part = await file.slice(offset, offset + CHUNK).arrayBuffer()
-      send(s, FILE, new Uint8Array(part))
-      s.notify('upload', 'upload:' + Math.floor((Math.min(size, offset + CHUNK) * 100) / size) + '%')
+    // Batch disk reads only. Each ordered frame still advances its own
+    // ratchet exactly once and has room for the 16-byte authentication tag.
+    for (let offset = 0; offset < size; offset += READ_SIZE) {
+      const batch = new Uint8Array(await file.slice(offset, offset + READ_SIZE).arrayBuffer())
+      if (batch.length !== Math.min(size - offset, READ_SIZE)) throw Error()
+      for (let i = 0; i < batch.length; i += CHUNK) {
+        if (channel.bufferedAmount > HIGH_WATER) await waitForDrain(channel)
+        const part = batch.subarray(i, i + CHUNK)
+        send(s, FILE, part)
+        report(offset + i + part.length)
+      }
     }
     showFile(s, file, name, true)
     s.notify('upload', '')
@@ -569,7 +594,7 @@ function receiveFile(s, bytes) {
       size > LIMIT
     )
       throw Error()
-    s.incoming = { name, size, type, parts: [], received: 0 }
+    s.incoming = { name, size, type, parts: [], received: 0, report: progress(s, 'download', size) }
   } else {
     const f = s.incoming
     if (bytes.length !== Math.min(f.size - f.received, CHUNK)) throw Error()
@@ -581,7 +606,7 @@ function receiveFile(s, bytes) {
     showFile(s, new Blob(f.parts, { type: f.type }), f.name, false)
     s.incoming = null
     s.notify('download', '')
-  } else s.notify('download', 'download:' + Math.floor((f.received * 100) / f.size) + '%')
+  } else f.report(f.received)
 }
 
 // Never inject peer HTML or fetch external previews.

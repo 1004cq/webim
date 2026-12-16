@@ -59,7 +59,6 @@ impl Language {
                 "Code accepted. Switch back to the other browser, then return here if needed.",
             ),
             "securing" => self.choose("正在建立加密通道…", "Setting up encryption…"),
-            "copied" if value.is_empty() => self.choose("已复制", "Copied"),
             "manual" => self.choose(
                 "请手动选择并复制连接码",
                 "Select and copy the code manually.",
