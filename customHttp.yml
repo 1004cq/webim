@@ -9,6 +9,8 @@ customHeaders:
         value: no-referrer
       - key: X-Frame-Options
         value: DENY
+      - key: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=(), display-capture=(), payment=(), usb=(), serial=(), hid=(), accelerometer=(), gyroscope=(), magnetometer=()
       - key: Content-Security-Policy
         value: >-
           default-src 'self';
@@ -16,7 +18,10 @@ customHeaders:
           script-src-elem 'self';
           script-src-attr 'none';
           style-src 'self';
-          connect-src 'self' wss: https:;
+          connect-src 'self' wss://webim.cq.je/signal wss://1pn9t9eneb.execute-api.ap-northeast-1.amazonaws.com/prod;
+          worker-src 'none';
+          frame-src 'none';
+          manifest-src 'none';
           img-src 'self' blob: data:;
           media-src 'self' blob:;
           object-src 'none';

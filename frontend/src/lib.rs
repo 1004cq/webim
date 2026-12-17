@@ -42,6 +42,7 @@ fn Icon(path: &'static str) -> impl IntoView {
 }
 // Keep these as Rust expressions. Leptos 0.7 otherwise parses the
 // static subtrees as HTML templates instead of creating nodes directly.
+const RELAY_ID: &str = "relay-only";
 const LOGO: &str = "logo.svg";
 const BRAND: &str = "webim";
 const LOCK: &str =
@@ -208,7 +209,7 @@ fn App() -> impl IntoView {
                         </section>
                     </div>
                     <label class="relay-option" hidden=move || phase.get() != "idle">
-                        <input type="checkbox" id="relay-only"/>
+                        <input type="checkbox" id=RELAY_ID/>
                         {tr("仅用 TURN 中继，向对方隐藏我的 IP", "TURN only · Hide my IP from peer")}
                     </label>
                     <div class="waiting" hidden=move || matches!(phase.get().as_str(),"idle"|"ready")>

@@ -47,3 +47,17 @@ fi
 "$bin/trunk" --version
 cd frontend
 "$bin/trunk" build --release --locked
+
+# Do not publish a frontend whose configured endpoint the static CSP blocks.
+# For a new backend, review and update both hosting policies first.
+node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs'
+const hosts = ['src/_headers', '../customHttp.yml']
+for (const file of hosts) {
+  const sources = readFileSync(file, 'utf8').match(/connect-src ([^;]+);/)?.[1].split(/\s+/) || []
+  if (!sources.includes(process.env.WEBIM_SIGNAL_URL) ||
+      sources.some(source => source !== "'self'" && !/^wss:\/\/[a-z0-9.-]+(:\d+)?\/[a-z0-9/_-]+$/i.test(source))) {
+    throw new Error('Review connect-src in customHttp.yml and frontend/src/_headers for WEBIM_SIGNAL_URL')
+  }
+}
+JS

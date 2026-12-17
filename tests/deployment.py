@@ -66,9 +66,12 @@ class LaunchSettings(unittest.TestCase):
         for key in ("default-src", "script-src-elem", "style-src", "base-uri", "form-action"):
             self.assertEqual(policy[key], {"'self'"})
         self.assertEqual(policy["script-src"], {"'self'", "'wasm-unsafe-eval'"})
-        for key in ("script-src-attr", "object-src", "frame-ancestors"):
+        for key in ("script-src-attr", "object-src", "frame-ancestors", "frame-src", "worker-src", "manifest-src"):
             self.assertEqual(policy[key], {"'none'"})
-        self.assertEqual(policy["connect-src"], {"'self'", "wss:", "https:"})
+        self.assertEqual(policy["connect-src"], {"'self'", "wss://webim.cq.je/signal",
+            "wss://1pn9t9eneb.execute-api.ap-northeast-1.amazonaws.com/prod"})
+        for feature in ("camera", "microphone", "display-capture", "geolocation", "usb", "payment"):
+            self.assertIn(feature + "=()", headers["permissions-policy"].split(", "))
         self.assertEqual(policy["img-src"], {"'self'", "blob:", "data:"})
         self.assertEqual(policy["media-src"], {"'self'", "blob:"})
 
