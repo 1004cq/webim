@@ -340,6 +340,8 @@ export class Signaling {
   }
 
   async create(id, instance) {
+    const token = makeToken()
+    const hostToken = await claimDigest(token)
     if (!this.idle(id)) return this.post(id, invalid)
     const ipHash = this.conns.get(id)?.ipHash
     if (this.rooms.size >= 96 || (ipHash && !this.allow('create:' + ipHash, 30, 3600)))
@@ -347,12 +349,11 @@ export class Signaling {
     const time = now()
     let code = makeCode()
     while (this.rooms.has(code) && this.rooms.get(code).expiresAt > time) code = makeCode()
-    const token = makeToken()
     const expiresAt = time + 300
     this.rooms.set(code, {
       code,
       host: id,
-      hostToken: token,
+      hostToken,
       expiresAt,
       rev: 0,
       epoch: 0,
@@ -367,10 +368,11 @@ export class Signaling {
   }
 
   async bind(id, data) {
-    const { code, type, token, claim, instance = '', attempt = 0 } = data
+    const { code, type, token, nextToken, claim, instance = '', attempt = 0 } = data
     if (
       !validCode(code) ||
       (type === 'resume' && !validToken(token)) ||
+      (nextToken !== undefined && (type !== 'resume' || !validToken(nextToken) || token === nextToken)) ||
       (claim !== undefined && !validToken(claim)) ||
       !Number.isSafeInteger(attempt) ||
       attempt < 0 ||
@@ -379,23 +381,28 @@ export class Signaling {
       return this.post(id, invalid)
     // Hash before reading the room. No await between deciding who owns
     // this single-use code and recording the binding and recovery claim.
-    const digest = type === 'join' && claim ? await claimDigest(claim) : undefined
+    const secret = nextToken ?? makeToken()
+    const [digest, presented, successor] = await Promise.all([
+      claimDigest(claim), claimDigest(type === 'resume' ? token : undefined), claimDigest(secret),
+    ])
     if (!this.idle(id)) return this.post(id, invalid)
     const entry = this.rooms.get(code)
     const time = now()
     if (!entry || entry.completed || entry.expiresAt <= time) return this.post(id, expired)
     const joining = type === 'join' && !entry.peer
+    // Store only SHA-256 digests. A lost response can be retried with the
+    // precommitted successor. The old token alone is immediately useless.
+    const matches = stored => tokenEq(presented, stored) || (nextToken && tokenEq(successor, stored))
     let role
     if (type === 'join') {
       if (entry.host === id || (!joining && !tokenEq(digest, entry.peerClaim)))
         return this.post(id, expired)
       role = 'peer'
-    } else if (tokenEq(token, entry.hostToken)) role = 'host'
-    else if (tokenEq(token, entry.peerToken)) role = 'peer'
+    } else if (matches(entry.hostToken)) role = 'host'
+    else if (matches(entry.peerToken)) role = 'peer'
     else return this.post(id, expired)
 
     const other = role === 'host' ? entry.peer : entry.host
-    const secret = joining ? makeToken() : entry[role + 'Token']
     const previous = entry[role + 'Attempt'] ?? 0
     if (!joining && previous && attempt <= previous)
       return this.post(id, { type: 'error', reason: 'superseded' })
@@ -405,7 +412,8 @@ export class Signaling {
     const expiresAt = joining ? time + 300 : entry.expiresAt
 
     entry[role] = id
-    entry[role + 'Token'] = secret
+    entry[role + 'Token'] = successor
+    if (type === 'resume' && role === 'peer') delete entry.peerClaim
     entry[role + 'Instance'] = instance
     entry[role + 'Attempt'] = attempt
     entry.expiresAt = expiresAt

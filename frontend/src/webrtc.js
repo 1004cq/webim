@@ -21,10 +21,10 @@ function randomId() {
     .replaceAll('/', '_')
 }
 
-function saveSession({ code, token, claim, host, expiresAt, attempt, relayOnly }) {
+function saveSession({ code, token, nextToken, claim, host, expiresAt, attempt, relayOnly }) {
   try {
     if (code && (token || claim))
-      localStorage.setItem(STORE, JSON.stringify({ code, token, claim, host, expiresAt, attempt, relayOnly }))
+      localStorage.setItem(STORE, JSON.stringify({ code, token, nextToken, claim, host, expiresAt, attempt, relayOnly }))
   } catch {}
 }
 function clearSession(s) {
@@ -113,9 +113,12 @@ function openSocket(s) {
     if (!s.code) return signal(s, { type: 'create', instance })
     // Persist before sending: losing the join acknowledgement must not
     // strand a guest with an already-consumed code after a page discard.
+    // Write the successor before transmission. If iOS drops the ACK,
+    // possession of that same successor proves this is the same retry.
+    if (s.token && !s.nextToken) s.nextToken = randomId()
     const attempt = ++s.attempt
     saveSession(s)
-    const auth = s.token ? { type: 'resume', token: s.token } : { type: 'join', claim: s.claim }
+    const auth = s.token ? { type: 'resume', token: s.token, nextToken: s.nextToken } : { type: 'join', claim: s.claim }
     signal(s, { ...auth, code: s.code, instance, attempt })
   }
   ws.onclose = () => {
@@ -146,6 +149,9 @@ export function resume_saved(keys, url, ice, notify) {
   if (
     !/^[A-HJ-NP-Z2-9]{8}$/.test(saved?.code) ||
     !/^[A-Za-z0-9_-]{32}$/.test(saved?.token || saved?.claim) ||
+    typeof saved.host !== 'boolean' || typeof saved.relayOnly !== 'boolean' ||
+    !Number.isSafeInteger(saved.attempt) || saved.attempt < 0 ||
+    (saved.nextToken !== undefined && !/^[A-Za-z0-9_-]{32}$/.test(saved.nextToken)) ||
     !Number.isSafeInteger(saved?.expiresAt) ||
     (saved.expiresAt + (saved.host ? 300 : 0)) * 1000 <= Date.now()
   ) {
@@ -167,6 +173,7 @@ function start(keys, code, url, ice, notify, saved) {
     host: saved ? saved.host : !code,
     code,
     token: saved?.token,
+    nextToken: saved?.nextToken,
     expiresAt: saved?.expiresAt ?? Math.floor(Date.now() / 1000) + (code ? 300 : 20),
     attempt: saved?.attempt ?? 0,
     retries: 0,
@@ -263,14 +270,12 @@ async function receiveSignal(s, data) {
   if (['created', 'waiting', 'joined'].includes(data.type)) {
     // A rebind notification from the other side can overtake our own
     // acknowledgement. Keep the token even if the room revision is older.
-    if (data.rev < s.rev) {
-      if (data.token && !s.token) {
-        s.token = data.token
-        s.claim = undefined
-        saveSession(s)
-      }
-      return
+    if (data.token) {
+      s.token = data.token
+      s.nextToken = s.claim = undefined
+      if (data.rev < s.rev) saveSession(s)
     }
+    if (data.rev < s.rev) return
     clearTimeout(s.timeout)
     clearTimeout(s.watch)
     // Server-issued ICE servers include short-lived TURN credentials.
@@ -287,8 +292,6 @@ async function receiveSignal(s, data) {
     s.retries = 0
     s.rev = data.rev ?? s.rev
     s.code = data.code || s.code
-    s.token = data.token || s.token
-    if (s.token) s.claim = undefined
     s.expiresAt = data.expiresAt
     saveSession(s)
     if (data.type === 'created') {
@@ -524,7 +527,7 @@ function confirmKeys(s) {
     s.localVerified = s.peerVerified = s.unlocked = false
     s.early = []
     signal(s, { type: 'complete', epoch: s.epoch, code: s.code })
-    s.token = s.claim = undefined
+    s.token = s.nextToken = s.claim = undefined
     s.notify('ready', s.fingerprint)
     s.ws?.close()
   }

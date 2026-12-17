@@ -52,7 +52,7 @@ test('one racing join wins and only the original guest can recover after a cold 
   await next.worker.bind('retry', { ...join(loser), attempt: 2 })
   assert.equal(next.replies.retry.reason, 'expired')
   await next.worker.bind('retry', { ...join(winner), attempt: 2 })
-  assert.equal(next.replies.retry.token, replies[winner].token)
+  assert.notEqual(next.replies.retry.token, replies[winner].token)
   await next.worker.relay('retry', { code, epoch: next.replies.retry.epoch }, null)
   assert.equal(disk['room:' + code].peerClaim, undefined)
   assert.equal(disk['room:' + code].peerToken, undefined)
@@ -120,4 +120,20 @@ test('admission survives hibernation and repeated bind attempts are bounded', as
   const cold = await service({}, disk)
   assert.equal(cold.worker.allow('test', 1, 60), false)
   assert.ok(disk.alarm)
+})
+
+test('worker persists token digests and refuses the previous token after rotation', async () => {
+  const disk = {}
+  const { worker, connect, replies } = await service({}, disk)
+  for (const id of ['h', 'a', 'b']) connect(id)
+  await worker.create('h', '')
+  const { code, token } = replies.h
+  const nextToken = 'Z'.repeat(32)
+  await worker.bind('a', { type: 'resume', code, token, nextToken, attempt: 1 })
+  assert.equal(replies.a.token, nextToken)
+  for (const secret of [token, nextToken]) assert.ok(!JSON.stringify(disk).includes(secret))
+  await worker.bind('b', { type: 'resume', code, token, attempt: 2 })
+  assert.equal(replies.b.reason, 'expired')
+  await worker.bind('b', { type: 'resume', code, token, nextToken, attempt: 2 })
+  assert.equal(replies.b.token, nextToken)
 })

@@ -67,7 +67,7 @@ export function service(db, rooms, connections, post, now = () => Math.floor(Dat
           Item: {
             code,
             host: id,
-            hostToken: token,
+            hostToken: claimDigest(token),
             expiresAt,
             rev: 0,
             epoch: 0,
@@ -105,20 +105,27 @@ export function service(db, rooms, connections, post, now = () => Math.floor(Dat
   // The room is the only routing authority. Do not copy the other socket ID
   // into connections: simultaneous resumes would each bind to an old ID.
   async function bind(id, data) {
-    const { code, type, token, claim, instance = '', attempt = 0 } = data
+    const { code, type, token, nextToken, claim, instance = '', attempt = 0 } = data
     if (
       !validCode(code) ||
       (type === 'resume' && !validToken(token)) ||
+      (nextToken !== undefined && (type !== 'resume' || !validToken(nextToken) || token === nextToken)) ||
       (claim !== undefined && !validToken(claim)) ||
       !Number.isSafeInteger(attempt) ||
       attempt < 0
     )
       return post(id, invalid)
+    const secret = nextToken ?? makeToken()
+    const presented = type === 'resume' ? claimDigest(token) : undefined
+    const successor = claimDigest(secret)
     for (let retry = 0; ; retry++) {
       const entry = await read(room(code))
       const time = now()
       if (!entry || entry.completed || entry.expiresAt <= time) return post(id, expired)
       const joining = type === 'join' && !entry.peer
+      // Store only SHA-256 digests. A lost response can be retried with the
+      // precommitted successor. The old token alone is immediately useless.
+      const matches = stored => tokenEq(presented, stored) || (nextToken && tokenEq(successor, stored))
       let role
       if (type === 'join') {
         // Persist a random guest capability BEFORE sending join. If iOS loses
@@ -126,12 +133,11 @@ export function service(db, rooms, connections, post, now = () => Math.floor(Dat
         if (entry.host === id || (!joining && !tokenEq(claimDigest(claim), entry.peerClaim)))
           return post(id, expired)
         role = 'peer'
-      } else if (tokenEq(token, entry.hostToken)) role = 'host'
-      else if (tokenEq(token, entry.peerToken)) role = 'peer'
+      } else if (matches(entry.hostToken)) role = 'host'
+      else if (matches(entry.peerToken)) role = 'peer'
       else return post(id, expired)
 
       const other = role === 'host' ? entry.peer : entry.host
-      const secret = joining ? makeToken() : entry[role + 'Token']
       const previous = entry[role + 'Attempt'] ?? 0
       if (!joining && previous && attempt <= previous)
         return post(id, { type: 'error', reason: 'superseded' })
@@ -143,6 +149,8 @@ export function service(db, rooms, connections, post, now = () => Math.floor(Dat
       // Only a successful first join starts a fresh, fixed recovery window.
       const expiresAt = joining ? time + 300 : entry.expiresAt
       try {
+        const remove = restart ? ['offer', 'answer'] : []
+        if (type === 'resume' && role === 'peer') remove.push('peerClaim')
         await atomic([
           {
             Update: {
@@ -154,7 +162,7 @@ export function service(db, rooms, connections, post, now = () => Math.floor(Dat
                 'SET #role = :id, #token = :secret, #instance = :instance, #attempt = :attempt, ' +
                 'expiresAt = :expiry, rev = :rev, #epoch = :epoch' +
                 (joining && claim ? ', peerClaim = :claim' : '') +
-                (restart ? ' REMOVE offer, answer' : ''),
+                (remove.length ? ' REMOVE ' + remove.join(', ') : ''),
               ExpressionAttributeNames: {
                 '#role': role,
                 '#token': role + 'Token',
@@ -166,7 +174,7 @@ export function service(db, rooms, connections, post, now = () => Math.floor(Dat
                 ':host': entry.hostToken,
                 ':time': time,
                 ':id': id,
-                ':secret': secret,
+                ':secret': successor,
                 ':instance': instance,
                 ':attempt': attempt,
                 ':expiry': expiresAt,

@@ -305,7 +305,7 @@ def run(browser, site):
     # A missing WebSocket listener must not produce a vacuous pass.
     fields = {
         "create": {"instance"}, "join": {"code", "claim", "instance", "attempt"},
-        "resume": {"code", "token", "instance", "attempt"},
+        "resume": {"code", "token", "nextToken", "instance", "attempt"},
         "offer": {"sdp", "epoch"}, "answer": {"sdp", "epoch"},
         "ice": {"candidate", "epoch"}, "complete": {"epoch", "code"},
     }
@@ -511,6 +511,15 @@ def recovery(browser):
     expect(guest.locator(".bubble")).to_have_text("first")
     host.close()
     guest.close()
+
+    # Reload after the server committed rotation but its reply was lost.
+    host, guest = start()
+    host.evaluate("window.loseReply = true; foreground()")
+    wait_until(host, "window.lostReply")
+    host.reload()
+    host.wait_for_selector(".ticket")
+    guest.click(".actions form button")
+    verify(host, guest)
 
     # No overlap between the offerer's and answerer's signaling sockets.
     # Reload the discarded host, switch twice, then finish the handshake.
