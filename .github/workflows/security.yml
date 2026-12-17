@@ -24,7 +24,7 @@ jobs:
       - run: bash scripts/audit-deps.sh
       - run: node --test tests/*.test.mjs
       - run: cd frontend && cargo fmt --check && cargo test --locked
-      - run: cd signaling && npm ci --ignore-scripts && node --check src/index.js
+      - run: cd signaling && npm ci --ignore-scripts && node --test handler.test.js
       - run: bash scripts/amplify-build.sh
         env:
           WEBIM_SIGNAL_URL: wss://webim.cq.je/signal

@@ -29,7 +29,10 @@ test('Lambda handles WebSocket routes without logging bodies or returning SDK er
   )
   assert.equal((await route('sendmessage', { action: 'sendmessage', type: 'create' })).statusCode, 500)
   assert.equal((await route('$disconnect')).statusCode, 200)
-  assert.deepEqual(calls, ['PutCommand', 'TransactWriteCommand', 'DeleteCommand'])
+  assert.deepEqual(calls, [
+    'UpdateCommand', 'PutCommand', 'UpdateCommand', 'UpdateCommand',
+    'TransactWriteCommand', 'DeleteCommand',
+  ])
   assert.deepEqual(replies, [
     { type: 'error', reason: 'invalid' },
     { type: 'error', reason: 'server' },
