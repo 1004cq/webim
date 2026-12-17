@@ -94,14 +94,23 @@ def choose_setting(page, selector):
     expect(preferences.locator('[aria-pressed="true"]')).to_have_count(2)
 
 
+def check_pairing_layout(page):
+    expect(page.locator(".pair img")).to_have_count(0)
+    wait_until(page, "document.querySelector('header .brand img')?.naturalWidth > 0")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    for selector in (".choices .primary", ".choices input", ".choices form button"):
+        expect(page.locator(selector)).to_be_in_viewport(ratio=1)
+
+
 def check_settings_layout(browser):
-    for width, height in [(320, 568), (390, 844), (844, 390), (1200, 820)]:
+    for width, height in [(320, 568), (389, 651), (390, 844), (844, 390), (1200, 820)]:
         page = browser.new_page(viewport={"width": width, "height": height},
                                 locale="zh-CN", reduced_motion="reduce")
         apply_local_headers(page)
         page.goto("http://127.0.0.1:3000")
         preferences = page.locator("header .preferences")
         expect(preferences.locator("button")).to_have_count(5)
+        check_pairing_layout(page)
         for option in preferences.locator("button").all():
             box = option.bounding_box()
             assert box["x"] >= 0 and box["x"] + box["width"] <= width
@@ -112,6 +121,7 @@ def check_settings_layout(browser):
         page.reload()
         expect(preferences.locator('button[lang="en"]')).to_have_attribute("aria-pressed", "true")
         expect(preferences.locator('button[data-mode="dark"]')).to_have_attribute("aria-pressed", "true")
+        check_pairing_layout(page)
         page.close()
 
 

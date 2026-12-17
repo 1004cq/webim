@@ -40,11 +40,10 @@ pub fn main() {
 fn Icon(path: &'static str) -> impl IntoView {
     view! {<svg aria-hidden="true" viewBox="0 0 24 24"><path d=path/></svg>}
 }
-// Keep these as Rust expressions. Leptos 0.7 otherwise parses these two
+// Keep these as Rust expressions. Leptos 0.7 otherwise parses the
 // static subtrees as HTML templates instead of creating nodes directly.
 const LOGO: &str = "logo.svg";
 const BRAND: &str = "webim";
-const CONNECTION_ART: &str = "connection.svg";
 const LOCK: &str =
     "M6 10h12q2 0 2 2v8q0 2-2 2H6q-2 0-2-2v-8q0-2 2-2ZM7 10V7a5 5 0 0 1 10 0v3M12 15v2";
 const SHIELD: &str = "M12 2 3.5 5.5V11c0 5 4 9 8.5 11 4.5-2 8.5-6 8.5-11V5.5ZM8.5 12l2.5 2.5 5-5";
@@ -144,14 +143,7 @@ fn App() -> impl IntoView {
     view! {
         <header>
             <div class="brand">
-                <img src=LOGO alt=""/>{BRAND}
-            </div>
-            <div class="tools">
-                <button class="plain help" aria-haspopup="dialog" aria-label=tr("使用说明", "Help")
-                    on:click=move |_| {let _ = help.get_untracked().unwrap().show_modal();}>
-                    <Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2Q12 12 12 14M12 17v.1"/>
-                    {tr("帮助", "Help")}
-                </button>
+                <img src=LOGO alt=BRAND/><span aria-hidden="true">{BRAND}</span>
             </div>
             <div class="preferences">
                 <div class="preference-group" role="group" aria-label=tr("语言", "Language")>
@@ -181,29 +173,39 @@ fn App() -> impl IntoView {
                     }).collect_view()}
                 </div>
             </div>
+            <button class="plain help" aria-haspopup="dialog" aria-label=tr("使用说明", "Help")
+                on:click=move |_| {let _ = help.get_untracked().unwrap().show_modal();}>
+                <Icon path="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2Q12 12 12 14M12 17v.1"/>
+                {tr("帮助", "Help")}
+            </button>
         </header>
         <main>
             <section class="pair" hidden=chatting>
-                <div class="art">
-                    <img src=CONNECTION_ART alt=""/>
+                <div class="intro" hidden=move || phase.get() != "idle">
                     <h1>{tr("私密直连", "Private chat")}</h1>
-                    <p>{tr("无需注册，分享连接码即可配对", "Share a code to connect. No sign-up needed.")}</p>
+                    <p>{tr("无需注册，用连接码开启双人聊天", "Connect with a code. No account needed.")}</p>
                 </div>
                 <div class="actions">
                     <div class="choices" hidden=move || phase.get() != "idle">
-                        <h2>{tr("发起聊天", "Start a chat")}</h2>
-                        <p>{tr("连接码 5 分钟内有效，仅可使用一次。", "One-time codes expire in 5 minutes.")}</p>
-                        <button class="primary" on:click=move |_| start(String::new())>
-                            <Icon path="M5 12h14M12 5v14"/>{tr("创建连接码", "Create a code")}
-                        </button>
-                        <div class="divider">{tr("或用连接码加入", "Or join with a code")}</div>
-                        <form on:submit=join>
-                            <input aria-label=tr("连接码", "Connection code") autocomplete="off" spellcheck="false"
-                                autocapitalize="characters" aria-describedby="pair-error"
-                                placeholder=tr("输入 8 位连接码", "8-character code") maxlength="12" enterkeyhint="go"
-                                prop:value=code on:input=move |ev| {set_code.set(event_target_value(&ev));set_error.set(String::new());}/>
-                            <button class="outline">{tr("加入", "Join")}<Icon path=ARROW/></button>
-                        </form>
+                        <section class="choice">
+                            <h2>{tr("发起聊天", "Start a chat")}</h2>
+                            <p>{tr("一次性连接码，5 分钟内有效。", "Your one-time code lasts 5 minutes.")}</p>
+                            <button class="primary" on:click=move |_| start(String::new())>
+                                <Icon path="M5 12h14M12 5v14"/>{tr("创建连接码", "Create a code")}
+                            </button>
+                        </section>
+                        <div class="divider">{tr("或", "or")}</div>
+                        <section class="choice">
+                            <h2>{tr("加入聊天", "Join a chat")}</h2>
+                            <p>{tr("输入对方分享的 8 位连接码。", "Enter the 8-character code you received.")}</p>
+                            <form on:submit=join>
+                                <input aria-label=tr("连接码", "Connection code") autocomplete="off" spellcheck="false"
+                                    autocapitalize="characters" aria-describedby="pair-error"
+                                    placeholder=tr("输入连接码", "Enter code") maxlength="12" enterkeyhint="go"
+                                    prop:value=code on:input=move |ev| {set_code.set(event_target_value(&ev));set_error.set(String::new());}/>
+                                <button class="outline">{tr("加入", "Join")}<Icon path=ARROW/></button>
+                            </form>
+                        </section>
                     </div>
                     <div class="waiting" hidden=move || matches!(phase.get().as_str(),"idle"|"ready")>
                         <h2 role="status">{move || if waiting() {lang.get().choose("等待对方加入","Waiting for a peer")} else {lang.get().choose("正在建立连接","Connecting…")}}</h2>
