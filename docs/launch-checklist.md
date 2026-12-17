@@ -108,3 +108,11 @@ aws cloudformation deploy --region us-east-1 --stack-name "$BILLING_STACK" \
 cd signaling
 sam delete --stack-name "$STACK_NAME" --region "$AWS_REGION"
 ```
+
+## WIM3 版本发布核对
+
+- [ ] 以 Linux x86-64 执行 `bash scripts/audit-deps.sh`。GitHub Security 工作流在 PR、主分支、版本标签和每周执行。将 `release-check` 设为主分支合并必需检查，并在托管平台确认仅允许通过检查的提交发布。单独提交工作流不会自动开启远端分支保护或阻止 Pages 直接发布。
+- [ ] 核实 Amplify 构建机提供 Bash、Node、npm、tar、curl、sha256sum。RustSec 漏洞或 npm 高危及以上问题会令审计步骤失败。自托管 Pages 构建同样需要执行审计。检查两份 CSP 与生产 WSS 路径一致，不将凭据内嵌到前端。
+- [ ] 预留最长 10 分钟让旧配对自然过期。先切换对应信令版本再切换前端。Cloudflare Worker 将已有房间迁移到分键存储，回滚前先排空新会话。客户端遇到版本混用时双方刷新，重新配对并核对安全码。
+- [ ] 分别验证标准连接、双方强制中继、无中继时拒绝连接、轮换回执丢失、跨端自动清除及禁用自动清除。检查线上响应头、Worker 日志脱敏、提供商费用配置和 iOS 实机行为。
+- [ ] 完成[独立审计委托和复测](security-review.md)，记录结论与残余风险。
