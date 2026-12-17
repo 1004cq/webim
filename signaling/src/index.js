@@ -4,6 +4,7 @@ import {
   ApiGatewayManagementApiClient,
   PostToConnectionCommand,
 } from '@aws-sdk/client-apigatewaymanagementapi'
+import { admit } from './budget.js'
 import { service } from './service.js'
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}))
@@ -17,8 +18,13 @@ const post = (ConnectionId, payload) =>
   )
 const handle = service(db, process.env.ROOMS, process.env.CONNECTIONS, post)
 
-export async function handler({ requestContext: { routeKey, connectionId }, body }) {
+export async function handler({ requestContext, body }) {
+  const { routeKey, connectionId } = requestContext
   try {
+    if (!(await admit(db, process.env.CONNECTIONS, requestContext, body))) {
+      if (routeKey === 'sendmessage') await post(connectionId, { type: 'error', reason: 'limited' })
+      return { statusCode: 429 }
+    }
     await handle(routeKey, connectionId, body)
     return { statusCode: 200 }
   } catch (error) {

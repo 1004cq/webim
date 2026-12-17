@@ -468,3 +468,15 @@ test('join just before expiry lets an offline host restore after the original de
   assert.equal(restored.last.type, 'joined')
   assert.equal(restored.last.expiresAt, deadline + 299)
 })
+
+test('Lambda request budgets share the TTL table and reset at the next minute', async () => {
+  const { admit } = await import('./src/budget.js')
+  const db = await localDB('testRooms', 'testConnections')
+  const ctx = { identity: { sourceIp: randomUUID() }, routeKey: 'sendmessage' }
+  const create = JSON.stringify({ type: 'create' })
+  for (let i = 0; i < 10; i++)
+    assert.equal(await admit(db, 'testConnections', ctx, create, 100), true)
+  assert.equal(await admit(db, 'testConnections', ctx, create, 100), false)
+  assert.equal(await admit(db, 'testConnections', ctx, '{"type":"resume"}', 100), true)
+  assert.equal(await admit(db, 'testConnections', ctx, create, 120), true)
+})

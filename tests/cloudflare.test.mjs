@@ -11,6 +11,11 @@ async function service(env = {}, disk = {}) {
   const state = {
     blockConcurrencyWhile(fn) { this.ready = fn() },
     storage: {
+      async list({ prefix }) {
+        return new Map(Object.entries(structuredClone(disk)).filter(([key]) => key.startsWith(prefix)))
+      },
+      async setAlarm(time) { disk.alarm = time },
+      async delete(keys) { for (const key of [keys].flat()) delete disk[key] },
       async get(keys) { return new Map(keys.map(k => [k, structuredClone(disk[k])])) },
       async put(key, value) {
         Object.assign(disk, structuredClone(typeof key === 'string' ? { [key]: value } : key))
@@ -35,7 +40,7 @@ test('one racing join wins and only the original guest can recover after a cold 
   const { code } = replies.host
   const join = id => ({ type: 'join', code, claim: id[0].repeat(32), attempt: 1 })
   await Promise.all(['alice', 'bob'].map(id => worker.bind(id, join(id))))
-  const winner = disk.rooms[code].peer
+  const winner = disk['room:' + code].peer
   const loser = winner === 'alice' ? 'bob' : 'alice'
   assert.equal(replies[winner].type, 'joined')
   assert.equal(replies[loser].reason, 'expired')
@@ -49,9 +54,9 @@ test('one racing join wins and only the original guest can recover after a cold 
   await next.worker.bind('retry', { ...join(winner), attempt: 2 })
   assert.equal(next.replies.retry.token, replies[winner].token)
   await next.worker.relay('retry', { code, epoch: next.replies.retry.epoch }, null)
-  assert.equal(disk.rooms[code].peerClaim, undefined)
-  assert.equal(disk.rooms[code].peerToken, undefined)
-  assert.equal(disk.rooms[code].hostToken, undefined)
+  assert.equal(disk['room:' + code].peerClaim, undefined)
+  assert.equal(disk['room:' + code].peerToken, undefined)
+  assert.equal(disk['room:' + code].hostToken, undefined)
 })
 
 test('late TURN replies cannot reopen a canceled pairing', async () => {
@@ -99,4 +104,20 @@ test('TURN timeout falls back to STUN and does not poison subsequent requests', 
   assert.equal(timeout.mock.calls[0].arguments[0], 3000)
   fetch.mock.mockImplementation(async () => Response.json({ iceServers: servers }))
   assert.deepEqual(await worker.iceServers(), servers)
+})
+
+test('admission survives hibernation and repeated bind attempts are bounded', async () => {
+  const disk = {}
+  const { worker, connect, replies } = await service({}, disk)
+  connect('a')
+  let meta = { id: 'a' }
+  const ws = { deserializeAttachment: () => meta, serializeAttachment: x => { meta = x } }
+  for (let i = 0; i < 7; i++)
+    await worker.webSocketMessage(ws, JSON.stringify({ action: 'sendmessage', type: 'join', code: 'ABCDEFGH' }))
+  assert.equal(replies.a.reason, 'limited')
+  assert.equal(worker.allow('test', 1, 60), true)
+  await worker.persist()
+  const cold = await service({}, disk)
+  assert.equal(cold.worker.allow('test', 1, 60), false)
+  assert.ok(disk.alarm)
 })

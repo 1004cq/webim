@@ -139,32 +139,78 @@ export class Signaling {
     this.conns = new Map()
     this.turnCache = null
     this.turnRequest = null
-    this.createLog = new Map()
+    this.budgets = new Map()
     this.turnUsage = { day: '', count: 0 }
     state.blockConcurrencyWhile(async () => {
-      const saved = await state.storage.get(['rooms', 'conns', 'turnUsage'])
+      const saved = await state.storage.get(['rooms', 'conns', 'turnUsage', 'budgets'])
       const rooms = saved.get('rooms')
-      if (rooms) this.rooms = new Map(Object.entries(rooms))
+      // Migrate old rooms once. Keep large SDP pairs in separate records:
+      // one global object would hit the storage value limit after a few rooms.
+      if (rooms) {
+        for (const [code, room] of Object.entries(rooms))
+          await state.storage.put('room:' + code, room)
+        await state.storage.delete('rooms')
+      }
+      for (const [key, room] of await state.storage.list({ prefix: 'room:' }))
+        this.rooms.set(key.slice(5), room)
+      this.budgets = new Map(Object.entries(saved.get('budgets') || {}))
       const conns = saved.get('conns')
       if (conns) this.conns = new Map(Object.entries(conns))
       const turnUsage = saved.get('turnUsage')
       if (turnUsage) this.turnUsage = turnUsage
+      if (this.rooms.size || this.conns.size) await this.persist()
     })
   }
 
-  async persist() {
+  // One global Durable Object serializes these fixed-window counters.
+  allow(key, max, seconds) {
     const time = now()
-    for (const [code, entry] of this.rooms)
-      if (entry.expiresAt <= time - 600) this.rooms.delete(code)
+    let counter = this.budgets.get(key)
+    if (!counter || counter.until <= time) {
+      if (!counter && this.budgets.size >= 512) return false
+      counter = { count: 0, until: time + seconds }
+      this.budgets.set(key, counter)
+    }
+    if (counter.count >= max) return false
+    counter.count++
+    return true
+  }
+
+  async alarm() {
+    for (const ws of this.state.getWebSockets()) {
+      const conn = this.conns.get(ws.deserializeAttachment()?.id)
+      if (!conn || conn.expiresAt <= now()) ws.close(1008, 'expired')
+    }
+    await this.persist()
+  }
+
+  async persist(code) {
+    const time = now()
+    const remove = []
+    for (const [key, entry] of this.rooms) {
+      if (entry.expiresAt <= time) {
+        this.rooms.delete(key)
+        remove.push('room:' + key)
+      }
+    }
     for (const [id, conn] of this.conns)
       if (conn.expiresAt <= time) this.conns.delete(id)
-    for (const [ip, hits] of this.createLog)
-      if (hits.at(-1) <= (time - 3600) * 1000) this.createLog.delete(ip)
-    // Both sides of a socket binding must survive a restart together.
-    await this.state.storage.put({
-      rooms: Object.fromEntries(this.rooms),
-      conns: Object.fromEntries(this.conns),
-    })
+    for (const [key, counter] of this.budgets)
+      if (counter.until <= time) this.budgets.delete(key)
+    const changes = { conns: Object.fromEntries(this.conns), budgets: Object.fromEntries(this.budgets) }
+    if (code && this.rooms.has(code)) changes['room:' + code] = this.rooms.get(code)
+    else if (code) remove.push('room:' + code)
+    // No intervening await: Durable Object coalesces the binding and room writes.
+    const storage = this.state.storage
+    const pending = [storage.put(changes)]
+    if (remove.length) pending.push(storage.delete([...new Set(remove)]))
+    if (this.rooms.size || this.conns.size || this.budgets.size) {
+      const next = Math.min(...Array.from(this.rooms.values(), r => r.expiresAt),
+        ...Array.from(this.conns.values(), c => c.expiresAt),
+        ...Array.from(this.budgets.values(), b => b.until))
+      pending.push(storage.setAlarm(next * 1000))
+    }
+    await Promise.all(pending)
   }
 
   socket(id) {
@@ -229,12 +275,15 @@ export class Signaling {
   async fetch(request) {
     if (request.headers.get('Upgrade') !== 'websocket')
       return new Response('expected websocket', { status: 426 })
+    const ip = request.headers.get('CF-Connecting-IP')
+    const ipHash = ip && await claimDigest(ip)
+    if (!ipHash || this.conns.size >= 128 || this.state.getWebSockets().length >= 128 ||
+        !this.allow('connect:' + ipHash, 40, 60))
+      return new Response('Busy', { status: 429, headers: { 'Retry-After': '60' } })
     const pair = new WebSocketPair()
     const id = crypto.randomUUID()
     this.state.acceptWebSocket(pair[1])
     pair[1].serializeAttachment({ id })
-    const ip = request.headers.get('CF-Connecting-IP') || ''
-    const ipHash = ip ? (await claimDigest(ip)) || '' : ''
     this.conns.set(id, { expiresAt: now() + 900, ipHash })
     await this.persist()
     return new Response(null, { status: 101, webSocket: pair[0] })
@@ -242,6 +291,14 @@ export class Signaling {
 
   async webSocketMessage(ws, raw) {
     const { id } = ws.deserializeAttachment()
+    const conn = this.conns.get(id)
+    // Count malformed frames before parsing and preserve the budget on hibernation.
+    const meta = ws.deserializeAttachment()
+    if (!conn || conn.expiresAt <= now() || (meta.frames ?? 0) >= 192) {
+      ws.close(1008, 'limit')
+      return
+    }
+    ws.serializeAttachment({ ...meta, frames: (meta.frames ?? 0) + 1 })
     if (typeof raw !== 'string' || raw.length > 30000) return this.post(id, invalid)
     let data
     try {
@@ -252,7 +309,12 @@ export class Signaling {
     if (data?.action !== 'sendmessage') return this.post(id, invalid)
     if (data.instance !== undefined && !validToken(data.instance)) return this.post(id, invalid)
     if (data.type === 'create') return this.create(id, data.instance ?? '')
-    if (data.type === 'join' || data.type === 'resume') return this.bind(id, data)
+    if (data.type === 'join' || data.type === 'resume') {
+      if (!this.allow('bind:' + conn.ipHash, 40, 60) || (meta.binds ?? 0) >= 6)
+        return this.post(id, { type: 'error', reason: 'limited' })
+      ws.serializeAttachment({ ...ws.deserializeAttachment(), binds: (meta.binds ?? 0) + 1 })
+      return this.bind(id, data)
+    }
     if (data.type === 'complete') return this.relay(id, data, null)
     if (data.type === 'leave') return this.leave(id, data.code)
     const { type, sdp, candidate } = data
@@ -280,13 +342,8 @@ export class Signaling {
   async create(id, instance) {
     if (!this.idle(id)) return this.post(id, invalid)
     const ipHash = this.conns.get(id)?.ipHash
-    if (ipHash) {
-      const cutoff = Date.now() - 3600 * 1000
-      const hits = (this.createLog.get(ipHash) || []).filter((t) => t > cutoff)
-      if (hits.length >= 30) return this.post(id, invalid)
-      hits.push(Date.now())
-      this.createLog.set(ipHash, hits)
-    }
+    if (this.rooms.size >= 96 || (ipHash && !this.allow('create:' + ipHash, 30, 3600)))
+      return this.post(id, { type: 'error', reason: 'limited' })
     const time = now()
     let code = makeCode()
     while (this.rooms.has(code) && this.rooms.get(code).expiresAt > time) code = makeCode()
@@ -303,7 +360,7 @@ export class Signaling {
       hostAttempt: 0,
     })
     this.conns.get(id).code = code
-    await this.persist()
+    await this.persist(code)
     const iceServers = await this.iceServers()
     if (this.rooms.get(code)?.host === id)
       this.post(id, { type: 'created', code, token, expiresAt, rev: 0, iceServers })
@@ -360,7 +417,7 @@ export class Signaling {
       delete entry.answer
     }
     this.conns.get(id).code = code
-    await this.persist()
+    await this.persist(code)
 
     const iceServers = await this.iceServers()
     // A leave, replacement socket or completed handshake can win during TURN I/O.
@@ -387,7 +444,7 @@ export class Signaling {
     const entry = this.rooms.get(code)
     if (!entry || (entry.host !== id && entry.peer !== id)) return
     this.rooms.delete(code)
-    await this.persist()
+    await this.persist(code)
     const other = entry.host === id ? entry.peer : entry.host
     if (other) this.post(other, { type: 'left' })
   }
@@ -414,7 +471,7 @@ export class Signaling {
       if (signal) {
         if (entry[kind] && entry[kind].length > signal.sdp.length) return
         entry[kind] = signal.sdp
-        await this.persist()
+        await this.persist(code)
         this.post(role === 'host' ? entry.peer : entry.host, { ...signal, epoch })
       } else {
         entry.completed = now()
@@ -423,7 +480,7 @@ export class Signaling {
         delete entry.hostToken
         delete entry.peerToken
         delete entry.peerClaim
-        await this.persist()
+        await this.persist(code)
       }
       return
     }
