@@ -450,7 +450,7 @@ def recovery(browser):
             }
             const send = RTCDataChannel.prototype.send
             RTCDataChannel.prototype.send = function(bytes) {
-                if (window.holdReady && this.label === 'control' && bytes.byteLength !== 32) {
+                if (window.holdReady && this.label === 'control' && bytes.byteLength !== 132) {
                     window.keyExchanged = true
                     return
                 }

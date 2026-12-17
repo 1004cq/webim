@@ -6,7 +6,7 @@ const CONTROL = 0,
   MESSAGE = 1,
   FILE = 2
 const LIMIT = 64 * 1024 * 1024,
-  CHUNK = 16 * 1024 - 16,
+  CHUNK = 16 * 1024 - 32 - 16,
   READ_SIZE = 16 * CHUNK,
   HIGH_WATER = 512 * 1024
 let current
@@ -593,7 +593,7 @@ export async function send_file() {
     if (channel.bufferedAmount > HIGH_WATER) await waitForDrain(channel)
     send(s, FILE, encoder.encode(JSON.stringify({ name, size, type })))
     // Batch disk reads only. Each ordered frame still advances its own
-    // ratchet exactly once and has room for the 16-byte authentication tag.
+    // ratchet exactly once and has room for the 32-byte DH header and 16-byte tag.
     for (let offset = 0; offset < size; offset += READ_SIZE) {
       const batch = new Uint8Array(await file.slice(offset, offset + READ_SIZE).arrayBuffer())
       if (batch.length !== Math.min(size - offset, READ_SIZE)) throw Error()
