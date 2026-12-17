@@ -41,6 +41,14 @@ impl Language {
                 "信令服务不可用，请稍后重试",
                 "Signaling is unavailable. Try again later.",
             ),
+            "relay" => self.choose(
+                "TURN 中继不可用，已停止连接。未尝试直连。",
+                "TURN unavailable. Stopped without trying a direct connection.",
+            ),
+            "limited" => self.choose(
+                "请求过多，请稍后再试。",
+                "Too many requests. Please try later.",
+            ),
             "failed" => self.choose(
                 "直连失败，请检查网络并重新配对",
                 "Connection failed. Check your network and try again.",

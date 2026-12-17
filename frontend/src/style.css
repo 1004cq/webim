@@ -292,3 +292,8 @@ progress { flex: 1; width: 0; accent-color: var(--ink); height: 10px }
   button, .attach { transition: none }
   .waiting h2::before { animation: none }
 }
+
+.relay-option { display: flex; align-items: center; justify-content: center; gap: 9px;
+  min-height: 44px; margin: 12px 0 -10px; color: var(--muted); font-size: 13px; cursor: pointer }
+.relay-option input { flex: none; width: 18px; min-height: 18px; height: 18px; margin: 0;
+  accent-color: var(--ink); cursor: pointer }

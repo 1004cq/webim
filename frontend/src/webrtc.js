@@ -21,10 +21,10 @@ function randomId() {
     .replaceAll('/', '_')
 }
 
-function saveSession({ code, token, claim, host, expiresAt, attempt }) {
+function saveSession({ code, token, claim, host, expiresAt, attempt, relayOnly }) {
   try {
     if (code && (token || claim))
-      localStorage.setItem(STORE, JSON.stringify({ code, token, claim, host, expiresAt, attempt }))
+      localStorage.setItem(STORE, JSON.stringify({ code, token, claim, host, expiresAt, attempt, relayOnly }))
   } catch {}
 }
 function clearSession(s) {
@@ -162,6 +162,8 @@ function start(keys, code, url, ice, notify, saved) {
   const s = (current = {
     keys,
     notify,
+    // Freeze the local privacy choice across socket retries and page discards.
+    relayOnly: saved ? saved.relayOnly === true : $('relay-only').checked,
     host: saved ? saved.host : !code,
     code,
     token: saved?.token,
@@ -175,6 +177,7 @@ function start(keys, code, url, ice, notify, saved) {
     urls: [],
   })
   try {
+    $('relay-only').checked = s.relayOnly
     const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
     if (!url) url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/signal'
     if (!local && !url.startsWith('wss://')) return disconnect('endpoint')
@@ -240,6 +243,7 @@ function restart(s) {
 
 async function receiveSignal(s, data) {
   if (data.type === 'error') {
+    if (data.reason === 'limited') return disconnect('limited')
     if (data.reason === 'server') return retry(s)
     // The other side may have confirmed and retired signaling just before
     // our resume. Only its authenticated ready frame can finish this chat.
@@ -271,6 +275,14 @@ async function receiveSignal(s, data) {
     clearTimeout(s.watch)
     // Server-issued ICE servers include short-lived TURN credentials.
     if (Array.isArray(data.iceServers) && data.iceServers.length) s.iceServers = data.iceServers
+    if (s.relayOnly) {
+      // Never expose STUN/host candidates, including on retries or quota exhaustion.
+      s.iceServers = s.iceServers.flatMap(server => {
+        const urls = [server.urls].flat().filter(url => /^turns?:/i.test(url))
+        return urls.length && server.username && server.credential ? [{ ...server, urls }] : []
+      })
+      if (!s.iceServers.length) return relayFailed(s)
+    }
     s.bound = true
     s.retries = 0
     s.rev = data.rev ?? s.rev
@@ -291,6 +303,7 @@ async function receiveSignal(s, data) {
     s.epoch = epoch
     if (!s.pc) {
       setupPeer(s)
+      if (!pairing(s)) return
       if (s.host) await describe(s, s.pc)
     } else publish(s, s.pc)
     if (!pairing(s) || !s.pc || !s.bound) return
@@ -361,6 +374,8 @@ async function describe(s, pc) {
 function publish(s, pc, snapshot = false) {
   if (!pairing(s) || s.pc !== pc || !s.bound || !pc.localDescription) return
   const { type, sdp } = pc.localDescription
+  if (s.relayOnly && sdp.split(/\r?\n/).some(line =>
+    line.startsWith('a=candidate:') && !/ typ relay\b/.test(line))) return relayFailed(s)
   const gathered = snapshot || pc.iceGatheringState === 'complete'
   signal(s, { type, sdp, epoch: s.epoch, ...(gathered ? { snapshot: true, code: s.code } : {}) })
 }
@@ -381,21 +396,35 @@ export async function copy(code) {
   }
 }
 
+function relayFailed(s) {
+  signal(s, { type: 'leave', code: s.code || undefined })
+  disconnect('relay')
+}
+
 function setupPeer(s) {
-  const pc = (s.pc = new RTCPeerConnection({ iceServers: s.iceServers }))
+  const iceTransportPolicy = s.relayOnly ? 'relay' : 'all'
+  const pc = (s.pc = new RTCPeerConnection({ iceServers: s.iceServers, iceTransportPolicy }))
+  if (s.relayOnly && pc.getConfiguration().iceTransportPolicy !== 'relay') return relayFailed(s)
   const active = () => current === s && s.pc === pc
   pc.queued = new Set()
   pc.seen = new Set()
   pc.onicecandidate = ({ candidate }) => {
     if (!active() || !s.bound || s.ready) return
+    if (candidate && candidate.candidate && s.relayOnly && candidate.type !== 'relay')
+      return relayFailed(s)
     if (candidate?.candidate) signal(s, { type: 'ice', candidate: candidate.candidate, epoch: s.epoch })
   }
   pc.onicegatheringstatechange = () => {
-    if (pc.iceGatheringState === 'complete') publish(s, pc, true)
+    if (active() && pc.iceGatheringState === 'complete') {
+      if (s.relayOnly && !/^[a]=candidate:.* typ relay\b/m.test(pc.localDescription?.sdp))
+        return relayFailed(s)
+      publish(s, pc, true)
+    }
   }
   const lost = () => {
     if (!active()) return
     if (s.ready) disconnect('left')
+    else if (s.relayOnly && pc.connectionState === 'failed') relayFailed(s)
     else restart(s)
   }
   pc.onconnectionstatechange = () => {

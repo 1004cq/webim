@@ -358,6 +358,57 @@ def run(browser, site):
     assert not errors, errors
 
 
+def check_relay(browser):
+    def client(with_turn):
+        page = browser.new_page(locale="en-US")
+        apply_local_headers(page)
+        if with_turn:
+            # Only supply credentials via local signaling. Both ICE transports
+            # and the selected candidate pair come from real browser WebRTC.
+            page.add_init_script("""{
+              window.RTCPeerConnection = class extends RTCPeerConnection {
+                constructor(config) { super(config); window.pc = this }
+              }
+              window.WebSocket = class extends WebSocket {
+                set onmessage(cb) {
+                  super.onmessage = event => {
+                    const data = JSON.parse(event.data)
+                    data.iceServers = [{ urls: ['stun:127.0.0.1:3478', 'turn:127.0.0.1:3478'],
+                                         username: 'imlocal', credential: 'test-only' }]
+                    cb({data: JSON.stringify(data)})
+                  }
+                }
+              }
+            }""")
+        page.goto("http://127.0.0.1:3000")
+        page.check("#relay-only")
+        return page
+
+    host = client(False)
+    host.click(".actions .primary")
+    expect(host.locator("#pair-error")).to_contain_text("TURN unavailable")
+    host.close()
+    if os.environ.get("WEBIM_TEST_LOCAL_TURN") != "1":
+        return
+    host, peer = client(True), client(True)
+    host.click(".actions .primary")
+    host.wait_for_selector(".ticket")
+    host.reload()
+    host.wait_for_selector(".ticket")
+    peer.fill(".actions input", host.inner_text(".ticket strong"))
+    peer.click(".actions form button")
+    confirm_codes(host, peer)
+    for page in [host, peer]:
+        assert page.evaluate("""async () => {
+          const stats = await pc.getStats()
+          const pair = [...stats.values()].find(x => x.type === 'candidate-pair' && x.nominated)
+          return pc.getConfiguration().iceTransportPolicy === 'relay' &&
+            stats.get(pair.localCandidateId).candidateType === 'relay'
+        }""")
+    host.close()
+    peer.close()
+
+
 def recovery(browser):
     """Use real WebRTC and local signaling. Simulate only browser lifecycle failures."""
     errors = []
@@ -518,6 +569,7 @@ with sync_playwright() as pw:
     if not args.url:
         check_startup_retry(browser)
         check_settings_layout(browser)
+        check_relay(browser)
     run(browser, args.url)
     if not args.url:
         recovery(browser)

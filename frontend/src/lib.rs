@@ -207,6 +207,10 @@ fn App() -> impl IntoView {
                             </form>
                         </section>
                     </div>
+                    <label class="relay-option" hidden=move || phase.get() != "idle">
+                        <input type="checkbox" id="relay-only"/>
+                        {tr("仅用 TURN 中继，向对方隐藏我的 IP", "TURN only · Hide my IP from peer")}
+                    </label>
                     <div class="waiting" hidden=move || matches!(phase.get().as_str(),"idle"|"ready")>
                         <h2 role="status">{move || if waiting() {lang.get().choose("等待对方加入","Waiting for a peer")} else {lang.get().choose("正在建立连接","Connecting…")}}</h2>
                         <p>{move || if waiting() {lang.get().choose("请通过可信渠道将连接码发给对方。","Share this code through a trusted channel.").to_owned()} else {lang.get().status(&info.get())}}</p>
