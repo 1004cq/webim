@@ -159,7 +159,7 @@ body:has(.chat:not([hidden])) footer { display: none }
   padding: 12px 16px; border-bottom: 1px solid var(--line) }
 .chat-head b { font-size: 16px }
 .chat-head small { display: flex; align-items: center; gap: 5px; margin-top: 4px; font-size: 12px }
-.chat-head small svg { width: 15px; height: 15px }
+
 .chat-head strong { color: var(--ink); font-size: 13px; white-space: nowrap }
 .chat-head button { font-size: 14px; min-height: 44px; padding: 0 12px; flex: none }
 .chat-head button svg { width: 17px }
@@ -202,7 +202,6 @@ progress { flex: 1; width: 0; accent-color: var(--ink); height: 10px }
   .help { font-size: 0; gap: 0; padding: 0; border-radius: 50% }
   .chat-head button svg { display: none }
   .chat-head button { font-size: 13px; padding-inline: 10px }
-  .chat-head small svg { display: none }
   .chat-head strong { font-size: 12px }
 }
 @media (max-width: 475px) {
@@ -293,10 +292,10 @@ progress { flex: 1; width: 0; accent-color: var(--ink); height: 10px }
   .waiting h2::before { animation: none }
 }
 
-.relay-option { display: flex; align-items: center; justify-content: center; gap: 9px;
-  min-height: 44px; margin: 12px 0 -10px; color: var(--muted); font-size: 13px; cursor: pointer }
-.relay-option input { flex: none; width: 18px; min-height: 18px; height: 18px; margin: 0;
-  accent-color: var(--ink); cursor: pointer }
+.transport { display: flex; justify-content: center; align-items: center; gap: 6px;
+  margin: 18px 0 0; color: var(--muted); font-size: 13px; text-align: center }
+.transport svg { width: 16px; height: 16px }
+.identity strong { display: block; margin-top: 2px }
 .expiry { display: flex; align-items: center; justify-content: flex-end; gap: 8px;
   font-size: 12px; padding-inline: 12px; color: var(--muted); border-top: 1px solid var(--line) }
 .expiry select { min-height: 44px; font-size: 16px; background: var(--panel); color: var(--ink); border: 0 }

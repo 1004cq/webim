@@ -64,7 +64,7 @@ aws cloudformation deploy --region us-east-1 --stack-name "$BILLING_STACK" \
 
 - [ ] 在 Amplify Hosting 中连接 GitHub 仓库 `1004cq/webim`，核对发布分支和目标提交。
 - [ ] 设置 `WEBIM_SIGNAL_URL` 为信令栈的完整 WSS 地址，包含阶段路径。
-- [ ] 按需配置 `WEBIM_ICE_SERVERS`。值是 JSON 数组，示例见 [README](../README.md#部署到-aws)。所有前端构建变量均可被客户端读取，禁止写入长期密钥。
+- [ ] 在信令服务配置 Cloudflare TURN 凭据，确认密钥不进入前端或日志。移除前端 `WEBIM_ICE_SERVERS`，核对凭据发放预算。
 - [ ] 确认使用根目录的 `amplify.yml` 和 `customHttp.yml`，构建环境提供 Node.js，发布目录为 `frontend/dist`。不启用会把 WASM 或 JS 请求重写为 HTML 的规则。
 - [ ] 触发构建并确认部署成功，记录 HTTPS 域名和实际提交。检查 WASM 响应类型为 `application/wasm`。
 
@@ -114,5 +114,5 @@ sam delete --stack-name "$STACK_NAME" --region "$AWS_REGION"
 - [ ] 以 Linux x86-64 执行 `bash scripts/audit-deps.sh`。GitHub Security 工作流在 PR、主分支、版本标签和每周执行。将 `release-check` 设为主分支合并必需检查，并在托管平台确认仅允许通过检查的提交发布。单独提交工作流不会自动开启远端分支保护或阻止 Pages 直接发布。
 - [ ] 核实 Amplify 构建机提供 Bash、Node、npm、tar、curl、sha256sum。RustSec 漏洞或 npm 高危及以上问题会令审计步骤失败。自托管 Pages 构建同样需要执行审计。检查两份 CSP 与生产 WSS 路径一致，不将凭据内嵌到前端。
 - [ ] 预留最长 10 分钟让旧配对自然过期。先切换对应信令版本再切换前端。Cloudflare Worker 将已有房间迁移到分键存储，回滚前先排空新会话。客户端遇到版本混用时双方刷新，重新配对并核对安全码。
-- [ ] 分别验证标准连接、双方强制中继、无中继时拒绝连接、轮换回执丢失、跨端自动清除及禁用自动清除。检查线上响应头、Worker 日志脱敏、提供商费用配置和 iOS 实机行为。
+- [ ] 验证双方实际选中的 ICE 候选均为 relay、连接状态与核对状态各自正确、无中继时拒绝连接、轮换回执丢失、跨端自动清除及禁用自动清除。检查线上响应头、Worker 日志脱敏、提供商费用配置和 iOS 实机行为。
 - [ ] 完成[独立审计委托和复测](security-review.md)，记录结论与残余风险。

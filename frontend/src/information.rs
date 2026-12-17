@@ -118,8 +118,8 @@ const FAQ: &[Section] = &[
         en: ("Why am I still waiting after switching browsers?", "Return to the browser that created the code, then switch back if needed. Pairing can resume for 5 minutes after joining. If your phone keeps discarding pages, try two devices."),
     },
     Section {
-        zh: ("两边都在线却连不上怎么办？", "保持两个页面打开，检查网络是否限制 WebRTC。中继不可用时，部分网络无法直连。可以切换 Wi-Fi 或移动网络，再创建新码。"),
-        en: ("Why can’t we connect when both of us are online?", "Keep both pages open. Some networks block WebRTC or require a relay that may be unavailable. Try another Wi-Fi or mobile network and create a new code."),
+        zh: ("两边都在线却连不上怎么办？", "双方都需要连接 Cloudflare TURN。请保持页面打开，切换网络后重新配对。如果中继服务不可用，请稍后再试。"),
+        en: ("Why can’t we connect when both of us are online?", "Both browsers must reach Cloudflare TURN. Keep both pages open, try another network and pair again. If the relay is unavailable, try later."),
     },
     Section {
         zh: ("文件有大小限制吗？", "单个文件最大 64 MiB。传输期间请保持双方页面打开。传输中断后需要重新发送，暂不支持断点续传。"),
@@ -137,24 +137,24 @@ const PRIVACY: &[Section] = &[
         en: ("Auto-delete", "Off by default. Choose a lifetime for future outgoing messages and files. Each device starts its timer on display. A suspended page may clear on return. This only removes items from chat, not screenshots, downloads or other copies. Modified clients may keep them."),
     },
     Section {
-        zh: ("仅用 TURN 中继", "在配对前勾选，限制此浏览器只使用中继候选，不向对方提供直连地址。双方都要隐藏 IP 时需各自勾选。中继不可用时连接会停止。网络服务商和中继仍可能知道你的 IP。"),
-        en: ("TURN only", "Enable before pairing to withhold direct candidates from your peer. Each person must opt in to protect their own IP. Pairing stops if TURN is unavailable. Providers and relays can still see network addresses."),
+        zh: ("Cloudflare TURN 中继", "聊天只能通过 Cloudflare TURN 中继，无法连接时不会改用直连。聊天页显示加密连接与安全码核对状态。网络短暂中断时会暂停发送，20 秒内未恢复则断开。"),
+        en: ("Cloudflare TURN relay", "Chats require Cloudflare TURN. There is no direct fallback. The chat header shows connection and verification status. Sending pauses during brief outages and the session closes after 20 seconds without recovery."),
     },
     Section {
         zh: ("聊天内容", "webim 无需注册。浏览器在发送前对文字、文件名和文件内容进行端到端加密。信令服务不保存聊天历史。对方可以保存、截图或转发收到的内容。"),
         en: ("Chat content", "webim requires no account. Your browser encrypts messages, file names and file contents end to end before sending. The signaling service keeps no chat history. Recipients can save, capture or share what they receive."),
     },
     Section {
-        zh: ("浏览器存储", "浏览器使用 localStorage 保存语言、外观偏好和配对期间的连接码、角色、到期时间、尝试序号、中继选项及短期轮换凭据。配对取消或加密连接建立时会清除本地恢复凭据。聊天密钥、消息和文件不会写入这项存储。"),
-        en: ("Browser storage", "Local storage holds language and theme settings. During pairing it also holds the code, role, expiry, attempt number, relay choice and rotating credentials. Canceling or establishing the encrypted connection clears the local credentials. Chat keys, messages and files stay out of local storage."),
+        zh: ("浏览器存储", "浏览器使用 localStorage 保存语言、外观偏好和配对期间的连接码、角色、到期时间、尝试序号及短期轮换凭据。配对取消或加密连接建立时会清除本地恢复凭据。聊天密钥、消息和文件不会写入这项存储。"),
+        en: ("Browser storage", "Local storage holds language and theme settings. During pairing it also holds the code, role, expiry, attempt number and rotating credentials. Canceling or establishing the encrypted connection clears the local credentials. Chat keys, messages and files stay out of local storage."),
     },
     Section {
         zh: ("配对与保留时间", "信令服务暂存连接码、连接标识、恢复凭据摘要和建立连接所需的网络信息。连接码 5 分钟内有效，加入后可恢复配对 5 分钟。服务收到握手完成通知后清除恢复凭据和协商描述。过期数据不再用于配对，实际删除可能延迟。"),
         en: ("Pairing and retention", "The signaling service temporarily stores codes, connection IDs, credential digests and network details. Codes last 5 minutes. Recovery lasts 5 minutes after joining. On receiving the handshake completion notice, the service removes credentials and session descriptions. Expired records cannot be used for pairing and may be deleted later."),
     },
     Section {
-        zh: ("网络与服务提供商", "对方可能获知你的 IP 地址。根据部署方式，AWS 或 Cloudflare 可处理 IP 地址、连接时间和流量等信息。Cloudflare 信令使用 IP 地址的哈希值限制滥用。无法直连时，TURN 中继会转发加密数据。"),
-        en: ("Networks and providers", "The other person may learn your IP address. Depending on the deployment, AWS or Cloudflare may process IP addresses, connection times and traffic volumes. Cloudflare signaling uses a hash of the IP address to limit abuse. A TURN relay may forward encrypted data if a direct connection fails."),
+        zh: ("网络与服务提供商", "双方通过中继交换端到端加密数据，浏览器不会向对方发送直连候选地址。AWS 或 Cloudflare 仍可能处理 IP 地址、时间和流量等元数据。Cloudflare 信令使用 IP 地址摘要限制滥用。"),
+        en: ("Networks and providers", "Cloudflare TURN relays end-to-end encrypted data. Browsers withhold direct candidates from peers. AWS or Cloudflare may process IP addresses, timing and traffic volume. Cloudflare signaling uses hashed IP addresses to limit abuse."),
     },
     Section {
         zh: ("如何清除数据", "断开连接可清空本页聊天。在浏览器中清除本站数据可移除偏好和残留的配对凭据，也会使配对无法自动恢复。下载文件需在设备上另行删除。你无法远程删除对方保存的副本。"),

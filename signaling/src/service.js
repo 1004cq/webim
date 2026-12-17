@@ -328,6 +328,8 @@ export function service(db, rooms, connections, post, now = () => Math.floor(Dat
     }
     if (data?.action !== 'sendmessage') return post(id, invalid)
     try {
+      if (['create', 'join', 'resume'].includes(data.type) && data.transport !== 'cloudflare-turn')
+        return post(id, { type: 'error', reason: 'relay' })
       if (data.instance !== undefined && !validToken(data.instance)) return post(id, invalid)
       if (data.type === 'create') return await create(id, data.instance ?? '')
       if (data.type === 'join' || data.type === 'resume') return await bind(id, data)

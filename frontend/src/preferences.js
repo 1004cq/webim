@@ -21,7 +21,7 @@ let language
 try { language = localStorage.getItem('webim.language') } catch {}
 function applyLanguage(en) {
   root.lang = en ? 'en' : 'zh-CN'
-  document.title = en ? 'webim · Private chat' : 'webim · 私密直连'
+  document.title = en ? 'webim · Private chat' : 'webim · 私密聊天'
 }
 applyLanguage(language ? language === 'en' : !/^zh(-|$)/i.test(navigator.language))
 window.isEnglish = () => root.lang === 'en'

@@ -5,7 +5,7 @@ import { localDB } from './local.js'
 import { service } from './src/service.js'
 import { validCandidate, validSdp } from './src/validation.js'
 
-const candidate = 'candidate:123 1 udp 2113937151 device.local 50001 typ host generation 0'
+const candidate = 'candidate:123 1 udp 2113937151 device.local 50001 typ relay generation 0'
 const sdp = [
   'v=0',
   'o=- 123 2 IN IP4 127.0.0.1',
@@ -35,7 +35,7 @@ test('single use, routing, disconnect and TTL before physical deletion', async (
   )
   const [host, a, b, c] = Array.from({ length: 4 }, () => randomUUID())
   const send = (id, type, fields) =>
-    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', type, ...fields }))
+    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', transport: 'cloudflare-turn', type, ...fields }))
   for (const id of [host, a, b, c]) await run('$connect', id)
   await send(host, 'create')
   const { code } = responses.get(host)
@@ -87,7 +87,7 @@ test('WebRTC envelopes reject malformed or oversized input', () => {
   ])
     assert.equal(validSdp(bad), false)
   assert.ok(validCandidate(candidate))
-  assert.ok(validCandidate('candidate:1 1 TCP 123 2001:db8::1 9 typ host tcptype active'))
+  assert.ok(validCandidate('candidate:1 1 TCP 123 2001:db8::1 9 typ relay tcptype active'))
   assert.ok(validCandidate('candidate:2 1 udp 123 192.0.2.1 44000 typ relay raddr 0.0.0.0 rport 0'))
   for (const bad of [
     null,
@@ -98,7 +98,10 @@ test('WebRTC envelopes reject malformed or oversized input', () => {
     candidate.replace('device.local', '999.0.0.1'),
     candidate.replace('50001', '65536'),
     candidate.replace('2113937151', '9999999999'),
-    candidate.replace('host', 'unknown'),
+    candidate.replace('relay', 'unknown'),
+    candidate.replace('relay', 'host'),
+    candidate.replace('relay', 'srflx'),
+    candidate + ' raddr 192.0.2.2 rport 1234',
     candidate + ' x ' + 'x'.repeat(1024),
   ]) {
     assert.equal(validCandidate(bad), false)
@@ -136,7 +139,7 @@ test('transaction errors are classified without logging sensitive fields', async
     const result = await run(
       'sendmessage',
       secret,
-      JSON.stringify({ action: 'sendmessage', type: 'join', code: 'ABCDEFGH' }),
+      JSON.stringify({ action: 'sendmessage', transport: 'cloudflare-turn', type: 'join', code: 'ABCDEFGH' }),
     )
     assert.equal(result.reason, category ? 'server' : 'expired')
     if (category)
@@ -157,7 +160,7 @@ test('only eight unambiguous symbols reach the room lookup', async () => {
   }
   const run = service(db, 'rooms', 'connections', async (_, payload) => payload)
   const join = (code) =>
-    run('sendmessage', 'guest', JSON.stringify({ action: 'sendmessage', type: 'join', code }))
+    run('sendmessage', 'guest', JSON.stringify({ action: 'sendmessage', transport: 'cloudflare-turn', type: 'join', code }))
   for (const code of [
     null,
     12345678,
@@ -188,7 +191,7 @@ test('ticket remains usable at 299 seconds but is revoked when a waiting host le
   )
   const [host, guest, abandoned] = [randomUUID(), randomUUID(), randomUUID()]
   const send = (id, type, code) =>
-    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', type, code }))
+    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', transport: 'cloudflare-turn', type, code }))
   for (const id of [host, guest, abandoned]) await run('$connect', id)
   await send(abandoned, 'create')
   await send(abandoned, 'leave')
@@ -216,7 +219,7 @@ test('host drop keeps the ticket; peer waits and pairing resumes on return', asy
   )
   const [host, peer, host2, peer2, stranger] = Array.from({ length: 5 }, () => randomUUID())
   const send = (id, type, fields) =>
-    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', type, ...fields }))
+    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', transport: 'cloudflare-turn', type, ...fields }))
   for (const id of [host, peer, host2, peer2, stranger]) await run('$connect', id)
 
   await send(host, 'create')
@@ -272,7 +275,7 @@ test('unused ticket keeps its join window across host resumes', async () => {
   )
   const [host, host2, peer] = Array.from({ length: 3 }, () => randomUUID())
   const send = (id, type, fields) =>
-    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', type, ...fields }))
+    run('sendmessage', id, JSON.stringify({ action: 'sendmessage', transport: 'cloudflare-turn', type, ...fields }))
   for (const id of [host, host2, peer]) await run('$connect', id)
   await send(host, 'create')
   const { code, token, expiresAt } = responses.get(host)
@@ -315,7 +318,7 @@ async function pairing(t) {
       },
       drop: () => run('$disconnect', id),
       send: (type, fields) =>
-        run('sendmessage', id, JSON.stringify({ action: 'sendmessage', type, ...fields })),
+        run('sendmessage', id, JSON.stringify({ action: 'sendmessage', transport: 'cloudflare-turn', type, ...fields })),
     }
   }
   const host = await socket(),

@@ -15,12 +15,10 @@ function check(url, ice = '') {
   return result.status
 }
 
-test('accepts a staged WSS endpoint and optional ICE configuration', () => {
+test('accepts a staged WSS endpoint without static ICE configuration', () => {
   for (const ice of [
     '',
     '[]',
-    '[{"urls":"stun:example.org:3478"}]',
-    '[{"urls":["turns:example.org:443?transport=tcp","stun:example.org"]}]',
   ]) {
     assert.equal(check(endpoint, ice), 0)
   }
@@ -39,6 +37,8 @@ test('rejects missing stages, insecure URLs, credentials and malformed ICE witho
     assert.equal(check(url), 1)
   }
   for (const ice of [
+    '[{"urls":"stun:example.org:3478"}]',
+    '[{"urls":["turns:example.org:443?transport=tcp","stun:example.org"]}]',
     'DO_NOT_LOG',
     'null',
     '{}',

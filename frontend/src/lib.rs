@@ -9,8 +9,8 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/src/webrtc.js")]
 extern "C" {
-    fn connect(keys: Session, code: &str, url: &str, ice: &str, notify: JsValue);
-    fn resume_saved(keys: Session, url: &str, ice: &str, notify: JsValue) -> bool;
+    fn connect(keys: Session, code: &str, url: &str, notify: JsValue);
+    fn resume_saved(keys: Session, url: &str, notify: JsValue) -> bool;
     fn disconnect();
     fn copy(code: &str);
     fn confirm_safety();
@@ -42,7 +42,6 @@ fn Icon(path: &'static str) -> impl IntoView {
 }
 // Keep these as Rust expressions. Leptos 0.7 otherwise parses the
 // static subtrees as HTML templates instead of creating nodes directly.
-const RELAY_ID: &str = "relay-only";
 const LOGO: &str = "logo.svg";
 const BRAND: &str = "webim";
 const LOCK: &str =
@@ -56,6 +55,8 @@ fn App() -> impl IntoView {
     let tr = move |zh: &'static str, en: &'static str| move || lang.get().choose(zh, en);
     let mode = RwSignal::new(theme_mode());
     let (phase, set_phase) = signal(String::from("idle"));
+    let (network, set_network) = signal(String::from("offline"));
+    let status = move || lang.get().status(&network.get());
     let (info, set_info) = signal(String::new());
     let (error, set_error) = signal(String::new());
     let (timer, set_timer) = signal(String::new());
@@ -67,11 +68,14 @@ fn App() -> impl IntoView {
     let help = NodeRef::<leptos::html::Dialog>::new();
     let chatting = move || phase.get() == "ready";
     let locked = move || !chatting() || verification.get() != "unlocked";
+    let paused = move || network.get() != "connected";
+    let disabled = move || locked() || paused();
     let confirmed = move || matches!(verification.get().as_str(), "local" | "both" | "unlocked");
     let waiting = move || phase.get() == "waiting";
     let notify = move || {
         Closure::<dyn Fn(String, String)>::new(move |event: String, data: String| {
             match event.as_str() {
+                "network" => set_network.set(data),
                 "verification" => set_verification.set(data),
                 "timer" => set_timer.set(data),
                 "error" => set_error.set(data),
@@ -95,7 +99,6 @@ fn App() -> impl IntoView {
                 resume_saved(
                     keys,
                     option_env!("WEBIM_SIGNAL_URL").unwrap_or(""),
-                    option_env!("WEBIM_ICE_SERVERS").unwrap_or(""),
                     notify(),
                 );
             }
@@ -110,13 +113,13 @@ fn App() -> impl IntoView {
             return;
         };
         set_error.set(String::new());
+        set_network.set("connecting".into());
         set_phase.set("pending".into());
         set_info.set("connecting".into());
         connect(
             keys,
             &ticket,
             option_env!("WEBIM_SIGNAL_URL").unwrap_or(""),
-            option_env!("WEBIM_ICE_SERVERS").unwrap_or(""),
             notify(),
         );
     };
@@ -183,7 +186,7 @@ fn App() -> impl IntoView {
         <main>
             <section class="pair" hidden=chatting>
                 <div class="intro" hidden=move || phase.get() != "idle">
-                    <h1>{tr("私密直连", "Private chat")}</h1>
+                    <h1>{tr("私密聊天", "Private chat")}</h1>
                     <p>{tr("无需注册，用连接码开启双人聊天", "Connect with a code. No account needed.")}</p>
                 </div>
                 <div class="actions">
@@ -208,10 +211,6 @@ fn App() -> impl IntoView {
                             </form>
                         </section>
                     </div>
-                    <label class="relay-option" hidden=move || phase.get() != "idle">
-                        <input type="checkbox" id=RELAY_ID/>
-                        {tr("仅用 TURN 中继，向对方隐藏我的 IP", "TURN only · Hide my IP from peer")}
-                    </label>
                     <div class="waiting" hidden=move || matches!(phase.get().as_str(),"idle"|"ready")>
                         <h2 role="status">{move || if waiting() {lang.get().choose("等待对方加入","Waiting for a peer")} else {lang.get().choose("正在建立连接","Connecting…")}}</h2>
                         <p>{move || if waiting() {lang.get().choose("请通过可信渠道将连接码发给对方。","Share this code through a trusted channel.").to_owned()} else {lang.get().status(&info.get())}}</p>
@@ -224,6 +223,9 @@ fn App() -> impl IntoView {
                         </div>
                         <button class="plain cancel" on:click=cancel>{tr("取消连接", "Cancel")}</button>
                     </div>
+                    <div class="transport" role="status">
+                        <Icon path=SHIELD/>"Cloudflare TURN · "{status}
+                    </div>
                     <p class="error" id="pair-error" role="alert">{move || lang.get().status(&error.get())}</p>
                 </div>
                 <div class="privacy"><Icon path=LOCK/>{tr("端到端加密 · 不保存聊天记录", "End-to-end encrypted · No chat history")}</div>
@@ -231,8 +233,9 @@ fn App() -> impl IntoView {
             <section class="chat" hidden=move || !chatting()>
                 <div class="chat-head">
                     <div class="identity">
-                        <b><Icon path=LOCK/>{tr("已加密连接", "Encrypted chat")}</b>
-                        <small hidden=locked><Icon path=SHIELD/>{tr("已核对", "Verified")}<strong>{info}</strong></small>
+                        <b role="status"><Icon path=LOCK/>{status}</b>
+                        <small>"Cloudflare TURN · "{move || if locked() {lang.get().choose("待核对", "Unverified")} else {lang.get().choose("已核对", "Verified")}}</small>
+                        <strong hidden=locked>{info}</strong>
                     </div>
                     <button class="outline" on:click=cancel>
                         <Icon path="M12 2v10M6 5a9 9 0 1 0 12 0"/>{tr("断开连接", "Disconnect")}
@@ -245,7 +248,7 @@ fn App() -> impl IntoView {
                         <strong>{info}</strong>
                         <p>{tr("请通过电话或当面逐组核对。若安全码不一致，请立即断开连接。",
                             "Compare all four groups by phone or in person. If they differ, disconnect immediately.")}</p>
-                        <button class="primary" type="button" disabled=confirmed on:click=move |_| confirm_safety()>
+                        <button class="primary" type="button" disabled=move || confirmed() || paused() on:click=move |_| confirm_safety()>
                             {tr("已核对安全码", "I’ve checked the safety code")}
                         </button>
                         <p role="status">{move || match verification.get().as_str() {
@@ -269,7 +272,7 @@ fn App() -> impl IntoView {
                 </div>
                 <label class="expiry" hidden=locked>
                     {tr("我发送的内容自动清除", "Auto-delete my messages and files")}
-                    <select id="expiry" disabled=locked>
+                    <select id="expiry" disabled=disabled>
                         <option value="0">{tr("关闭", "Off")}</option>
                         <option value="30">{tr("30 秒", "30 sec")}</option>
                         <option value="300">{tr("5 分钟", "5 min")}</option>
@@ -280,10 +283,10 @@ fn App() -> impl IntoView {
                     <label class="attach" title=tr("发送文件", "Send a file")>
                         <Icon path="M21 11 11 21A6 6 0 0 1 3 12L14 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3L16 6"/>
                         <input id="attachment" type="file" aria-label=tr("发送文件", "Send a file") on:change=move |_| send_file()
-                            disabled=move || locked() || !upload.get().is_empty()/>
+                            disabled=move || disabled() || !upload.get().is_empty()/>
                     </label>
-                    <input id="draft" disabled=locked enterkeyhint="send" autocomplete="off" aria-label=tr("消息", "Messages") placeholder=move || if locked() {lang.get().choose("核对后即可发送", "Verify to send")} else {lang.get().choose("输入消息或链接", "Message or link")} maxlength="4000"/>
-                    <button disabled=locked aria-label=tr("发送", "Send")><Icon path="M12 20V4m-7 7 7-7 7 7"/></button>
+                    <input id="draft" disabled=disabled enterkeyhint="send" autocomplete="off" aria-label=tr("消息", "Messages") placeholder=move || if locked() {lang.get().choose("核对后即可发送", "Verify to send")} else {lang.get().choose("输入消息或链接", "Message or link")} maxlength="4000"/>
+                    <button disabled=disabled aria-label=tr("发送", "Send")><Icon path="M12 20V4m-7 7 7-7 7 7"/></button>
                 </form>
             </section>
         </main>

@@ -33,7 +33,7 @@ export function validCandidate(value) {
     !address(host) ||
     !port(number) ||
     typ !== 'typ' ||
-    !/^(host|srflx|prflx|relay)$/.test(kind)
+    kind !== 'relay'
   )
     return false
 
@@ -42,9 +42,9 @@ export function validCandidate(value) {
     const key = fields[i],
       val = fields[i + 1]
     if (!/^[a-z0-9-]+$/i.test(key) || extensions.has(key)) return false
-    if (key === 'raddr' && !address(val)) return false
+    if (key === 'raddr' && !['0.0.0.0', '::'].includes(val)) return false
     // Privacy-preserving relay candidates can have raddr 0.0.0.0 rport 0.
-    if (key === 'rport' && val !== '0' && !port(val)) return false
+    if (key === 'rport' && val !== '0') return false
     extensions.set(key, val)
   }
   return transport.toLowerCase() === 'tcp'

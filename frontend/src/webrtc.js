@@ -22,10 +22,10 @@ function randomId() {
     .replaceAll('/', '_')
 }
 
-function saveSession({ code, token, nextToken, claim, host, expiresAt, attempt, relayOnly }) {
+function saveSession({ code, token, nextToken, claim, host, expiresAt, attempt }) {
   try {
     if (code && (token || claim))
-      localStorage.setItem(STORE, JSON.stringify({ code, token, nextToken, claim, host, expiresAt, attempt, relayOnly }))
+      localStorage.setItem(STORE, JSON.stringify({ code, token, nextToken, claim, host, expiresAt, attempt }))
   } catch {}
 }
 function clearSession(s) {
@@ -40,6 +40,7 @@ function stopTimers(s) {
   clearTimeout(s.retry)
   clearTimeout(s.watch)
   clearInterval(s.clock)
+  clearTimeout(s.lossTimer)
 }
 
 export function disconnect(reason = '') {
@@ -61,6 +62,7 @@ export function disconnect(reason = '') {
   $('draft').value = ''
   s.notify('upload', '')
   s.notify('download', '')
+  s.notify('network', reason === 'relay' ? 'relay_down' : 'disconnected')
   s.notify('idle', '')
   s.notify('error', reason === 'superseded' ? 'failed' : reason)
 }
@@ -73,7 +75,10 @@ function pairing(s) {
 // binding on return, but retain the PC and in-memory keys if still viable.
 function revive() {
   const s = current
-  if (s?.ready) return sweep(s)
+  if (s?.ready) {
+    sweep(s)
+    return updateNetwork(s)
+  }
   if (!s || !pairing(s) || document.hidden) return
   clearTimeout(s.watch)
   openSocket(s)
@@ -85,7 +90,7 @@ window.addEventListener('online', revive)
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(current?.watch)
-    // STUN discovery can outlast the foreground interval. Publish the
+    // Relay gathering can outlast the foreground interval. Publish the
     // partial description with any candidates already gathered.
     if (current?.pc) publish(current, current.pc, true)
   } else revive()
@@ -93,6 +98,7 @@ document.addEventListener('visibilitychange', () => {
 
 function retry(s) {
   if (!pairing(s)) return
+  s.notify('network', 'retrying')
   clearTimeout(s.timeout)
   clearTimeout(s.retry)
   clearTimeout(s.watch)
@@ -115,7 +121,8 @@ function openSocket(s) {
   ws.onopen = () => {
     if (!active()) return
     const instance = s.instance
-    if (!s.code) return signal(s, { type: 'create', instance })
+    const transport = 'cloudflare-turn'
+    if (!s.code) return signal(s, { type: 'create', instance, transport })
     // Persist before sending: losing the join acknowledgement must not
     // strand a guest with an already-consumed code after a page discard.
     // Write the successor before transmission. If iOS drops the ACK,
@@ -124,7 +131,7 @@ function openSocket(s) {
     const attempt = ++s.attempt
     saveSession(s)
     const auth = s.token ? { type: 'resume', token: s.token, nextToken: s.nextToken } : { type: 'join', claim: s.claim }
-    signal(s, { ...auth, code: s.code, instance, attempt })
+    signal(s, { ...auth, code: s.code, instance, attempt, transport })
   }
   ws.onclose = () => {
     if (active()) retry(s)
@@ -142,11 +149,11 @@ function openSocket(s) {
   }
 }
 
-export function connect(keys, code, url, ice, notify) {
-  start(keys, code, url, ice, notify, null)
+export function connect(keys, code, url, notify) {
+  start(keys, code, url, notify, null)
 }
 
-export function resume_saved(keys, url, ice, notify) {
+export function resume_saved(keys, url, notify) {
   let saved
   try {
     saved = JSON.parse(localStorage.getItem(STORE))
@@ -154,7 +161,7 @@ export function resume_saved(keys, url, ice, notify) {
   if (
     !/^[A-HJ-NP-Z2-9]{8}$/.test(saved?.code) ||
     !/^[A-Za-z0-9_-]{32}$/.test(saved?.token || saved?.claim) ||
-    typeof saved.host !== 'boolean' || typeof saved.relayOnly !== 'boolean' ||
+    typeof saved.host !== 'boolean' ||
     !Number.isSafeInteger(saved.attempt) || saved.attempt < 0 ||
     (saved.nextToken !== undefined && !/^[A-Za-z0-9_-]{32}$/.test(saved.nextToken)) ||
     !Number.isSafeInteger(saved?.expiresAt) ||
@@ -164,17 +171,16 @@ export function resume_saved(keys, url, ice, notify) {
     keys.free()
     return false
   }
+  notify('network', 'retrying')
   notify('pending', 'connecting')
-  start(keys, saved.code, url, ice, notify, saved)
+  start(keys, saved.code, url, notify, saved)
   return true
 }
 
-function start(keys, code, url, ice, notify, saved) {
+function start(keys, code, url, notify, saved) {
   const s = (current = {
     keys,
     notify,
-    // Freeze the local privacy choice across socket retries and page discards.
-    relayOnly: saved ? saved.relayOnly === true : $('relay-only').checked,
     host: saved ? saved.host : !code,
     code,
     token: saved?.token,
@@ -190,16 +196,10 @@ function start(keys, code, url, ice, notify, saved) {
     expiring: new Map(),
   })
   try {
-    $('relay-only').checked = s.relayOnly
     const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
     if (!url) url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/signal'
     if (!local && !url.startsWith('wss://')) return disconnect('endpoint')
     s.url = url
-    s.iceServers = ice
-      ? JSON.parse(ice)
-      : local
-        ? []
-        : [{ urls: 'stun:stun.cloudflare.com:3478' }]
     s.instance = randomId()
     if (!s.host && !s.token) s.claim = saved?.claim ?? randomId()
     s.clock = setInterval(() => tick(s), 1000)
@@ -256,6 +256,7 @@ function restart(s) {
 
 async function receiveSignal(s, data) {
   if (data.type === 'error') {
+    if (data.reason === 'relay') return disconnect('relay')
     if (data.reason === 'limited') return disconnect('limited')
     if (data.reason === 'server') return retry(s)
     // The other side may have confirmed and retired signaling just before
@@ -284,16 +285,11 @@ async function receiveSignal(s, data) {
     if (data.rev < s.rev) return
     clearTimeout(s.timeout)
     clearTimeout(s.watch)
-    // Server-issued ICE servers include short-lived TURN credentials.
-    if (Array.isArray(data.iceServers) && data.iceServers.length) s.iceServers = data.iceServers
-    if (s.relayOnly) {
-      // Never expose STUN/host candidates, including on retries or quota exhaustion.
-      s.iceServers = s.iceServers.flatMap(server => {
-        const urls = [server.urls].flat().filter(url => /^turns?:/i.test(url))
-        return urls.length && server.username && server.credential ? [{ ...server, urls }] : []
-      })
-      if (!s.iceServers.length) return relayFailed(s)
-    }
+    // Only accept authenticated Cloudflare TURN entries. No static ICE
+    // configuration or saved preference may relax this on resume.
+    s.iceServers = cloudflareServers(data.iceServers)
+    if (!s.iceServers.length) return relayFailed(s)
+    s.notify('network', data.type === 'created' ? 'waiting' : 'relaying')
     s.bound = true
     s.retries = 0
     s.rev = data.rev ?? s.rev
@@ -311,7 +307,7 @@ async function receiveSignal(s, data) {
     if (s.pc && s.epoch !== epoch) resetPeer(s)
     s.epoch = epoch
     if (!s.pc) {
-      setupPeer(s)
+      try { setupPeer(s) } catch { return relayFailed(s) }
       if (!pairing(s)) return
       if (s.host) await describe(s, s.pc)
     } else publish(s, s.pc)
@@ -342,7 +338,9 @@ async function receiveSignal(s, data) {
 }
 
 async function applySignal(s, pc, data) {
-  if (data.type === 'ice') return addIce(pc, data.candidate)
+  if (data.type === 'ice')
+    return relayCandidate(data.candidate) ? addIce(pc, data.candidate) : relayFailed(s)
+  if (!relaySdp(data.sdp)) return relayFailed(s)
   if (data.type !== (s.host ? 'answer' : 'offer')) return
   if (!pc.remoteDescription) {
     await pc.setRemoteDescription({ type: data.type, sdp: data.sdp })
@@ -383,8 +381,7 @@ async function describe(s, pc) {
 function publish(s, pc, snapshot = false) {
   if (!pairing(s) || s.pc !== pc || !s.bound || !pc.localDescription) return
   const { type, sdp } = pc.localDescription
-  if (s.relayOnly && sdp.split(/\r?\n/).some(line =>
-    line.startsWith('a=candidate:') && !/ typ relay\b/.test(line))) return relayFailed(s)
+  if (!relaySdp(sdp)) return relayFailed(s)
   const gathered = snapshot || pc.iceGatheringState === 'complete'
   signal(s, { type, sdp, epoch: s.epoch, ...(gathered ? { snapshot: true, code: s.code } : {}) })
 }
@@ -405,39 +402,69 @@ export async function copy(code) {
   }
 }
 
+function cloudflareServers(list) {
+  if (!Array.isArray(list)) return []
+  const allowed = /^turns?:turn\.cloudflare\.com(?::(?:53|80|443|3478|5349))?(?:\?transport=(?:udp|tcp))?$/i
+  return list.flatMap(server => {
+    if (typeof server?.username !== 'string' || !server.username.trim() ||
+        typeof server.credential !== 'string' || !server.credential.trim()) return []
+    const urls = [server.urls].flat().filter(url => typeof url === 'string' && allowed.test(url))
+    return urls.length ? [{ urls, username: server.username, credential: server.credential }] : []
+  })
+}
+
+// Trickle and complete SDP snapshots must obey the same policy. Reject
+// related-address fields that expose more than a redacted placeholder.
+function relayCandidate(line) {
+  const fields = line.trim().split(/\s+/)
+  return fields[6] === 'typ' && fields[7] === 'relay' &&
+    !/\braddr (?!0\.0\.0\.0(?: |$)|::(?: |$))/i.test(line) && !/\brport (?!0(?: |$))/i.test(line)
+}
+function relaySdp(sdp) {
+  return sdp.split(/\r?\n/).every(line => !/^a=candidate:/i.test(line) || relayCandidate(line.slice(2)))
+}
+
 function relayFailed(s) {
+  if (current !== s) return
   signal(s, { type: 'leave', code: s.code || undefined })
   disconnect('relay')
 }
 
 function setupPeer(s) {
-  const iceTransportPolicy = s.relayOnly ? 'relay' : 'all'
-  const pc = (s.pc = new RTCPeerConnection({ iceServers: s.iceServers, iceTransportPolicy }))
-  if (s.relayOnly && pc.getConfiguration().iceTransportPolicy !== 'relay') return relayFailed(s)
+  const pc = (s.pc = new RTCPeerConnection({ iceServers: s.iceServers, iceTransportPolicy: 'relay' }))
+  if (pc.getConfiguration().iceTransportPolicy !== 'relay') return relayFailed(s)
   const active = () => current === s && s.pc === pc
   pc.queued = new Set()
   pc.seen = new Set()
   pc.onicecandidate = ({ candidate }) => {
     if (!active() || !s.bound || s.ready) return
-    if (candidate && candidate.candidate && s.relayOnly && candidate.type !== 'relay')
+    if (candidate?.candidate && !relayCandidate(candidate.candidate))
       return relayFailed(s)
     if (candidate?.candidate) signal(s, { type: 'ice', candidate: candidate.candidate, epoch: s.epoch })
   }
   pc.onicegatheringstatechange = () => {
     if (active() && pc.iceGatheringState === 'complete') {
-      if (s.relayOnly && !/^[a]=candidate:.* typ relay\b/m.test(pc.localDescription?.sdp))
+      if (!/^a=candidate:.* typ relay\b/m.test(pc.localDescription?.sdp))
         return relayFailed(s)
       publish(s, pc, true)
     }
   }
   const lost = () => {
     if (!active()) return
-    if (s.ready) disconnect('left')
-    else if (s.relayOnly && pc.connectionState === 'failed') relayFailed(s)
+    const failed = pc.connectionState === 'failed' || pc.iceConnectionState === 'failed'
+    if (s.ready) disconnect(s.interrupted || failed ? 'lost' : 'left')
+    else if (failed) relayFailed(s)
     else restart(s)
   }
   pc.onconnectionstatechange = () => {
-    if (['failed', 'closed'].includes(pc.connectionState)) lost()
+    if (['failed', 'closed'].includes(pc.connectionState)) return lost()
+    if (s.ready) updateNetwork(s)
+    else if (pc.connectionState === 'connected') s.notify('network', 'securing')
+  }
+  pc.oniceconnectionstatechange = () => {
+    if (!active()) return
+    if (pc.iceConnectionState === 'failed') return lost()
+    if (s.ready) updateNetwork(s)
   }
   s.channels = ['control', 'message', 'file'].map((label, id) => {
     // crypto.rs reconstructs implicit nonces in delivery order. Keep ordered
@@ -500,7 +527,7 @@ function receiveControl(s, text) {
 // safety code is compared out of band and never sent to the signaling API.
 export function confirm_safety() {
   const s = current
-  if (!s?.ready || s.localVerified) return
+  if (!s?.ready || s.interrupted || s.localVerified) return
   try {
     send(s, CONTROL, encoder.encode('verified'))
     s.localVerified = true
@@ -519,6 +546,24 @@ function updateVerification(s) {
   } else s.notify('verification', s.localVerified ? 'local' : 'peer')
 }
 
+// A completed signaling socket closes normally. Only WebRTC reflects
+// live chat connectivity. Keep verification and chat history on brief loss.
+function updateNetwork(s) {
+  const pc = s.pc
+  const connected = pc.connectionState === 'connected' &&
+    ['connected', 'completed'].includes(pc.iceConnectionState)
+  s.interrupted = !connected
+  s.notify('network', connected ? 'connected' : 'interrupted_link')
+  if (connected) {
+    clearTimeout(s.lossTimer)
+    s.lossTimer = null
+  } else {
+    s.lossTimer ??= setTimeout(() => {
+      if (current === s && s.interrupted) disconnect('lost')
+    }, 20000)
+  }
+}
+
 function confirmKeys(s) {
   if (!s.fingerprint || s.channels.some((c) => c.readyState !== 'open')) return
   if (!s.sent) {
@@ -534,6 +579,7 @@ function confirmKeys(s) {
     s.early = []
     signal(s, { type: 'complete', epoch: s.epoch, code: s.code })
     s.token = s.nextToken = s.claim = undefined
+    updateNetwork(s)
     s.notify('ready', s.fingerprint)
     s.ws?.close()
   }
@@ -549,7 +595,7 @@ export function send_text() {
   const s = current,
     draft = $('draft')
   const text = draft.value.trim()
-  if (!s?.unlocked || !text) return
+  if (!s?.unlocked || s.interrupted || !text) return
   if (s.channels[MESSAGE].bufferedAmount > 256 * 1024) return s.notify('error', 'busy')
   try {
     // The lifetime is authenticated inside the frame, never sent to signaling.
@@ -596,7 +642,7 @@ export async function send_file() {
     input = $('attachment'),
     file = input.files[0]
   input.value = ''
-  if (!s?.unlocked || !file || s.sending) return
+  if (!s?.unlocked || s.interrupted || !file || s.sending) return
   if (file.size > LIMIT) return s.notify('error', 'limit')
   s.sending = true
   s.notify('error', '')

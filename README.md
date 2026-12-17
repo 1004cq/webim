@@ -6,7 +6,7 @@
 
 ## 安全选项
 
-- **仅用 TURN 中继**默认为关闭。配对前勾选可隐藏本端直连地址，双方需分别选择。若无法获取中继凭据或建立中继，停止配对。AWS 实现未内置 TURN 凭据发放，单独部署该版本时此模式不可用。
+- **强制 Cloudflare TURN**。双方创建、加入、恢复配对时只能使用认证的 turn.cloudflare.com 中继。取不到凭据、超出配额或中继不可用时停止配对，不尝试直连。首页显示配对进度，聊天页分别显示加密连接和安全码核对状态。短暂掉线时暂停发送，20 秒未恢复则结束会话。
 - **自动清除**默认关闭，可为接下来发送的文字、链接和文件设置 30 秒、5 分钟或 1 小时。两端各自从显示时开始计时，页面暂停可能延迟清除。截图和已保存副本不受影响。
 - **WIM3** 使用每通道独立的 DH 棘轮与逐帧对称棘轮。旧版无法互通，双方需刷新并重新配对。此实现仍待独立审计。详见[协议、安全边界与审计说明](docs/security-review.md)。
 
@@ -20,7 +20,7 @@
 
 ## 本地启动
 
-需要 Rust stable、Trunk 0.21.14、Node.js 24.2+ 和 Java 21。以下命令从仓库根目录执行。
+需要 Rust stable、Trunk 0.21.14、Node.js 24.2+ 和 Java 21。完整浏览器测试还需要在隔离环境运行本机 coturn。以下命令从仓库根目录执行。
 
 先在一个终端启动 [DynamoDB Local](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.DownloadingAndRunning.html)，或用以下方式运行内存实例。仅在受信任的开发环境中使用，避免对外开放 8765 端口。
 
@@ -41,7 +41,7 @@ npm ci
 npm start
 ```
 
-在两个独立浏览器或隔离的浏览器上下文中打开[本地页面](http://127.0.0.1:3000) 即可配对。本地 Node 服务同时托管前端和同源的 `/signal` WebSocket，自动建表，和 Lambda 共用 `src/service.js`。本地不需要 AWS 凭据。修改前端后重新构建、刷新页面。跨设备访问请用 HTTPS 和 WSS。
+手工配对前，在本地 Node 服务的环境中配置 Cloudflare 的 `TURN_KEY_ID` 和 `TURN_KEY_API_TOKEN` 并重启。浏览器自动测试只使用回环测试中继，参见[复现说明](docs/security-review.md)。在两个独立浏览器或隔离的浏览器上下文中打开[本地页面](http://127.0.0.1:3000) 即可配对。本地 Node 服务同时托管前端和同源的 `/signal` WebSocket，自动建表，和 Lambda 共用 `src/service.js`。本地不需要 AWS 凭据。修改前端后重新构建、刷新页面。跨设备访问请用 HTTPS 和 WSS。
 
 ## 更新 Cloudflare Pages 前端
 
@@ -51,7 +51,7 @@ npm start
 WEBIM_SIGNAL_URL=wss://webim.cq.je/signal bash scripts/amplify-build.sh
 ```
 
-将 `frontend/dist` 的**内容**发布到现有 Pages 项目，确保根目录包含 `index.html`、`_headers` 和 `snippets/`。前端发布不会更新信令 Worker。保留现有 `/signal` 路由、`SIGNALING` Durable Object 绑定及存储。使用 TURN 时，凭据只配置在 Worker 的 `TURN_KEY_ID` 和 `TURN_KEY_API_TOKEN` 中。TURN 请求超时会回退到 STUN，依赖中继的网络可能无法连接。
+将 `frontend/dist` 的内容发布到 Pages，确保根目录包含 `index.html`、`_headers` 和 `snippets/`。前端发布不会更新信令 Worker。先更新 Worker 并保留 `/signal` 路由、`SIGNALING` Durable Object 绑定及存储。必须在 Worker 设置 `TURN_KEY_ID` 与 `TURN_KEY_API_TOKEN`，后者使用 Secret。每次有授权的凭据请求均计入现有的每日 200 次预算，包括缓存命中和恢复配对。超额会阻止新配对。双方均需刷新到新版，旧连接码需要重新创建。
 
 首页的 Open Graph 和 X 卡片使用同一张 1200 × 630 PNG。更换标志时，按 `scripts/share-card.html` 顶部说明重新渲染，并更新 `frontend/index.html` 和预览测试中的图片地址。发布后检查正式域名返回的 HTML 和 PNG，再刷新分享平台缓存。
 
@@ -70,7 +70,7 @@ sam deploy --guided
 
 1. 保存栈输出的 `WebSocketUrl`（形如 `wss://<api-id>.execute-api.<region>.amazonaws.com/prod`）。SAM 创建 API Gateway WebSocket、Lambda、两张按需计费的 DynamoDB 表，并启用 TTL。
 2. 在 Amplify Hosting 连接包含本项目的 Git 分支，使用仓库根目录的 `amplify.yml`。设置环境变量 `WEBIM_SIGNAL_URL` 为上一步的完整 URL。无需后端构建阶段或单页应用重写。
-3. 更换信令地址时同步审核 `customHttp.yml` 与 `frontend/src/_headers` 中的 connect-src 精确路径，并更新部署测试。构建会拒绝不在清单的地址。可选的 `WEBIM_ICE_SERVERS` 是 RTCIceServer 数组的 JSON，例如 `[{"urls":"stun:stun.cloudflare.com:3478"}]`。线上默认使用 Cloudflare STUN，本地默认不启用外部 STUN。配对时优先使用信令服务下发的非空服务器列表。部分企业网络、对称 NAT 和禁用 UDP 的浏览器可能需要支持 TCP/TLS 的 TURN。构建变量对客户端可见，禁止放长期凭据。
+3. 在 Lambda 的受保护环境中提供 Cloudflare 的 `TURN_KEY_ID` 和 `TURN_KEY_API_TOKEN`，只给信令服务使用。更换信令地址时同步审核两份 CSP 的 connect-src 及部署测试。不要设置前端 `WEBIM_ICE_SERVERS`，构建将拒绝静态 ICE 列表。
 4. 触发构建。Amplify 发布 `frontend/dist`。变量在编译时注入，修改后须重新部署。在两台设备打开 HTTPS 地址，确认安全码一致，双向发送文字、图片及文件，再用旧码验证拒绝加入。
 
 删除测试环境时，在 Amplify 删除应用并在 signaling 目录执行 `sam delete --stack-name <栈名>`。上线前根据预期并发调整路由限流和费用告警。匿名信令端点应保持请求正文跟踪关闭。
@@ -86,10 +86,10 @@ Amplify 从仓库根目录的 `customHttp.yml` 读取响应头。脚本和样式
 ## 传输与安全边界
 
 - Rust / Leptos 0.7 CSR 管理界面和状态，wasm-bindgen 接入浏览器 WebSocket、WebRTC 和文件 API。DynamoDB 条件事务一次性消费连接码。未使用的码自创建起 5 分钟内可加入，消费后只有原双方可以在加入后 5 分钟内恢复，重连不续期。服务主动校验房间和 15 分钟连接映射的有效期，TTL 仅负责异步回收。
-- 配对时浏览器临时保存连接码、角色、到期时间、尝试序号、中继选择和轮换凭据，不保存聊天密钥、消息或文件。请勿分享凭据。取消或加密就绪时清除本地凭据，过期后即使记录仍在，服务端也拒绝恢复。
+- 配对时浏览器临时保存连接码、角色、到期时间、尝试序号和轮换凭据，不保存聊天密钥、消息或文件。请勿分享凭据。取消或加密就绪时清除本地凭据，过期后即使记录仍在，服务端也拒绝恢复。
 - 为支持两个 WebSocket 错时在线，房间临时保存双方各一份经过校验的 SDP，可能包含 ICE 凭据和网络地址。重新协商时清除旧 SDP，服务端收到加密就绪通知时移除 SDP 和恢复凭据。通知丢失时依靠到期检查和 TTL 回收。详见[配对恢复机制](docs/webim-aws.md#pairing-recovery)。
 - 三个可靠有序的 DataChannel 分别传控制、文字、文件。双方在控制通道交换临时 X25519 公钥，以双方有序公钥作为 HKDF-SHA256 的盐，从共享秘密派生双向、分通道的 6 把初始链密钥和独立安全码。每帧通过 HKDF 派生一次性 AES-256-GCM 密钥并更新对应的链密钥。新旧协议不兼容，双方需使用新版前端。[隐式 nonce](docs/webim-aws.md#nonce) 依赖单个通道内可靠、有序的交付，计数器耗尽或认证失败即关闭。连接码不参与派生。
-- 加密握手完成后关闭信令连接。人工确认及其回执通过加密控制通道传递，断开后必须重新核对。信令服务可见配对与网络元数据，通信双方可能获知彼此 IP。未独立核对安全码时，无法排除中间人。链接卡片仅解析网址，不向目标站点请求预览。
+- 加密握手完成后关闭信令连接。人工确认及其回执通过加密控制通道传递，断开后必须重新核对。信令服务可见配对与网络元数据，中继服务可见 IP 地址。未独立核对安全码时，无法排除中间人。链接卡片仅解析网址，不向目标站点请求预览。
 - 文件名、类型和分片都加密。每帧含认证标签最多 16 KiB，发送缓存超过 512 KiB 时等到降至 128 KiB 后继续。单文件上限为 64 MiB，接收在内存中组装，预览依赖浏览器编解码能力。传输期间保持双方页面打开，不支持断点续传或离线投递。
 - 进入聊天后，断开、刷新或离开页面会释放当前会话和临时文件链接。对方可以保存收到的内容。
 

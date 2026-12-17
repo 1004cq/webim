@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export AWS_EC2_METADATA_DISABLED=true SAM_CLI_TELEMETRY=0 NO_COLOR=true
-unset WEBIM_SIGNAL_URL WEBIM_ICE_SERVERS TRUNK_BUILD_DIST
+unset WEBIM_SIGNAL_URL WEBIM_ICE_SERVERS TRUNK_BUILD_DIST TURN_KEY_ID TURN_KEY_API_TOKEN
 for tool in cargo trunk node npm sam cfn-lint python curl; do
   command -v "$tool" >/dev/null || { echo "Missing tool: $tool" >&2; exit 1; }
 done

@@ -4,6 +4,7 @@ import { WebSocketServer, WebSocket } from 'ws'
 import { randomUUID } from 'node:crypto'
 import { CreateTableCommand, DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb'
+import { withTurn } from './src/turn.js'
 import { service } from './src/service.js'
 
 export async function localDB(rooms, connections) {
@@ -35,10 +36,13 @@ export async function localDB(rooms, connections) {
 if (import.meta.main) {
   const clients = new Map()
   const db = await localDB('rooms', 'connections')
-  const handle = service(db, 'rooms', 'connections', async (id, data) => {
+  const post = async (id, data) => {
     const socket = clients.get(id)
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data))
-  })
+  }
+  // Unconfigured local pairing replies contain no ICE servers. The browser
+  // rejects them unless the isolated test harness supplies a mock grant.
+  const handle = service(db, 'rooms', 'connections', process.env.TURN_KEY_ID ? withTurn(post) : post)
   const http = createServer((req, res) =>
     serve(req, res, { public: '../frontend/dist', directoryListing: false }),
   )

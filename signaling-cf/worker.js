@@ -2,8 +2,20 @@
 // Protocol-compatible with the previous AWS Lambda/DynamoDB service:
 // create / join / resume / leave / complete / offer / answer / ice,
 // one-time 8-char codes, resume tokens, epochs, gathered-SDP snapshots.
-// Additionally issues short-lived Cloudflare TURN credentials so peers
-// behind restrictive NATs can relay when direct ICE fails.
+// Only updated browsers and rooms using mandatory Cloudflare TURN may pair.
+const transport = 'cloudflare-turn'
+const relayError = { type: 'error', reason: 'relay' }
+
+function cloudflareServers(list) {
+  if (!Array.isArray(list)) return []
+  const allowed = /^turns?:turn\.cloudflare\.com(?::(?:53|80|443|3478|5349))?(?:\?transport=(?:udp|tcp))?$/i
+  return list.flatMap(server => {
+    if (typeof server?.username !== 'string' || !server.username.trim() ||
+        typeof server.credential !== 'string' || !server.credential.trim()) return []
+    const urls = [server.urls].flat().filter(url => typeof url === 'string' && allowed.test(url))
+    return urls.length ? [{ urls, username: server.username, credential: server.credential }] : []
+  })
+}
 
 const codeLength = 8
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -78,7 +90,7 @@ function validCandidate(value) {
     !address(host) ||
     !port(number) ||
     typ !== 'typ' ||
-    !/^(host|srflx|prflx|relay)$/.test(kind)
+    kind !== 'relay'
   )
     return false
   const extensions = new Map()
@@ -86,8 +98,8 @@ function validCandidate(value) {
     const key = fields[i],
       val = fields[i + 1]
     if (!/^[a-z0-9-]+$/i.test(key) || extensions.has(key)) return false
-    if (key === 'raddr' && !address(val)) return false
-    if (key === 'rport' && val !== '0' && !port(val)) return false
+    if (key === 'raddr' && !['0.0.0.0', '::'].includes(val)) return false
+    if (key === 'rport' && val !== '0') return false
     extensions.set(key, val)
   }
   return transport.toLowerCase() === 'tcp'
@@ -230,23 +242,20 @@ export class Signaling {
   }
 
   async iceServers() {
-    const fallback = [{ urls: 'stun:stun.cloudflare.com:3478' }]
-    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return fallback
-    // Bound TURN credential issuance: personal use is a handful of
-    // sessions a day; past the cap, direct/STUN still works but no
-    // new relay credentials are handed out until tomorrow (Beijing).
+    // No credentials, exhausted quota or a provider error stops pairing.
+    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return []
     const day = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
     if (this.turnUsage.day !== day) this.turnUsage = { day, count: 0 }
-    if (this.turnUsage.count >= 200) return fallback
+    if (this.turnUsage.count >= 200) return []
     this.turnUsage.count++
     // Count each delivery, including cache hits, before sharing a request.
     await this.state.storage.put('turnUsage', this.turnUsage)
     if (this.turnCache && this.turnCache.until > Date.now()) return this.turnCache.servers
-    this.turnRequest ??= this.fetchTurn(fallback).finally(() => { this.turnRequest = null })
+    this.turnRequest ??= this.fetchTurn().finally(() => { this.turnRequest = null })
     return this.turnRequest
   }
 
-  async fetchTurn(fallback) {
+  async fetchTurn() {
     try {
       const res = await fetch(
         `https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`,
@@ -261,14 +270,14 @@ export class Signaling {
           body: JSON.stringify({ ttl: 3600 }),
         },
       )
-      if (!res.ok) return fallback
+      if (!res.ok) return []
       const data = await res.json()
-      const servers = data.iceServers
-      if (!Array.isArray(servers) || !servers.length) return fallback
+      const servers = cloudflareServers(data.iceServers)
+      if (!servers.length) return []
       this.turnCache = { servers, until: Date.now() + 50 * 60 * 1000 }
       return servers
     } catch {
-      return fallback
+      return []
     }
   }
 
@@ -308,6 +317,8 @@ export class Signaling {
     }
     if (data?.action !== 'sendmessage') return this.post(id, invalid)
     if (data.instance !== undefined && !validToken(data.instance)) return this.post(id, invalid)
+    if (['create', 'join', 'resume'].includes(data.type) && data.transport !== transport)
+      return this.post(id, relayError)
     if (data.type === 'create') return this.create(id, data.instance ?? '')
     if (data.type === 'join' || data.type === 'resume') {
       if (!this.allow('bind:' + conn.ipHash, 40, 60) || (meta.binds ?? 0) >= 6)
@@ -346,12 +357,16 @@ export class Signaling {
     const ipHash = this.conns.get(id)?.ipHash
     if (this.rooms.size >= 96 || (ipHash && !this.allow('create:' + ipHash, 30, 3600)))
       return this.post(id, { type: 'error', reason: 'limited' })
+    const iceServers = await this.iceServers()
+    if (!iceServers.length) return this.post(id, relayError)
+    // Recheck admission after waiting for the provider.
+    if (!this.idle(id) || this.rooms.size >= 96) return this.post(id, invalid)
     const time = now()
     let code = makeCode()
     while (this.rooms.has(code) && this.rooms.get(code).expiresAt > time) code = makeCode()
     const expiresAt = time + 300
     this.rooms.set(code, {
-      code,
+      transport, code,
       host: id,
       hostToken,
       expiresAt,
@@ -362,7 +377,6 @@ export class Signaling {
     })
     this.conns.get(id).code = code
     await this.persist(code)
-    const iceServers = await this.iceServers()
     if (this.rooms.get(code)?.host === id)
       this.post(id, { type: 'created', code, token, expiresAt, rev: 0, iceServers })
   }
@@ -388,7 +402,7 @@ export class Signaling {
     if (!this.idle(id)) return this.post(id, invalid)
     const entry = this.rooms.get(code)
     const time = now()
-    if (!entry || entry.completed || entry.expiresAt <= time) return this.post(id, expired)
+    if (!entry || entry.transport !== transport || entry.completed || entry.expiresAt <= time) return this.post(id, expired)
     const joining = type === 'join' && !entry.peer
     // Store only SHA-256 digests. A lost response can be retried with the
     // precommitted successor. The old token alone is immediately useless.
@@ -430,6 +444,15 @@ export class Signaling {
     const iceServers = await this.iceServers()
     // A leave, replacement socket or completed handshake can win during TURN I/O.
     if (this.rooms.get(code) !== entry || entry.completed || entry[role] !== id) return
+    if (!iceServers.length) {
+      // Joining consumes the code. Retire both bindings on a failed grant.
+      if (entry.rev === rev) {
+        this.rooms.delete(code)
+        await this.persist(code)
+        if (other) this.post(other, relayError)
+      }
+      return this.post(id, relayError)
+    }
     if (!other) return this.post(id, { type: 'created', code, token: secret, expiresAt, rev, iceServers })
     const state = { expiresAt, epoch, rev }
     const remote = this.conns.get(other)
@@ -467,7 +490,7 @@ export class Signaling {
     }
     const entry = this.rooms.get(code)
     if (entry?.completed) return
-    if (!entry?.peer || entry.expiresAt <= now()) return this.post(id, expired)
+    if (!entry?.peer || entry.transport !== transport || entry.expiresAt <= now()) return this.post(id, expired)
     const role = entry.host === id ? 'host' : entry.peer === id ? 'peer' : null
     if (!role) return this.post(id, finalFrame ? expired : { type: 'error', reason: 'superseded' })
     const { epoch } = entry

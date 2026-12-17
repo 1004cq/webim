@@ -11,7 +11,41 @@ import yaml
 from playwright.sync_api import sync_playwright, expect
 
 
-def apply_local_headers(page):
+def apply_local_headers(page, *, relay=True):
+    if relay:
+        # Provider simulation is confined to the browser test harness.
+        # Verify the production configuration before redirecting the TURN
+        # endpoint to an isolated, real coturn instance on loopback.
+        page.add_init_script("""{
+          let proto = WebSocket.prototype
+          while (!Object.hasOwn(proto, 'onmessage')) proto = Object.getPrototypeOf(proto)
+          const descriptor = Object.getOwnPropertyDescriptor(proto, 'onmessage')
+          Object.defineProperty(proto, 'onmessage', {
+            ...descriptor,
+            set(handler) {
+              descriptor.set.call(this, event => {
+                const data = JSON.parse(event.data)
+                if (['created', 'joined', 'waiting'].includes(data.type)) {
+                  data.iceServers = [{
+                    urls: ['stun:127.0.0.1', 'turn:turn.cloudflare.com.invalid:3478',
+                           'turn:turn.cloudflare.com:3478?transport=udp'],
+                    username: 'imlocal', credential: 'test-only'
+                  }]
+                }
+                handler({data: JSON.stringify(data)})
+              })
+            }
+          })
+          window.RTCPeerConnection = class extends RTCPeerConnection {
+            constructor(config) {
+              if (config.iceTransportPolicy !== 'relay' || config.iceServers.length !== 1 ||
+                  config.iceServers[0].urls.join() !== 'turn:turn.cloudflare.com:3478?transport=udp')
+                throw Error('Unexpected RTC transport')
+              super({...config, iceServers: [{...config.iceServers[0], urls: 'turn:127.0.0.1:3478'}]})
+              window.pc = this
+            }
+          }
+        }""")
     # Exercise Amplify's actual policy in the browser without deploying.
     config = yaml.safe_load((Path(__file__).resolve().parents[1] / "customHttp.yml").read_text())
     headers = {h["key"]: h["value"] for h in config["customHeaders"][0]["headers"]}
@@ -194,7 +228,7 @@ def run(browser, site):
         page.set_default_timeout(15000)
 
     expect(host.locator("h1")).to_have_text("Private chat")
-    expect(guest.locator("h1")).to_have_text("私密直连")
+    expect(guest.locator("h1")).to_have_text("私密聊天")
     check_information(host, ["FAQ", "Privacy Policy", "Disclaimer"])
     check_information(guest, ["常见问题", "隐私政策", "免责声明"])
     choose_setting(host, 'button[lang="zh-CN"]')
@@ -241,7 +275,7 @@ def run(browser, site):
     expect(help_dialog).to_be_visible()
     help_dialog.locator(".primary").click()
     expect(guest.locator("#draft")).to_have_value("草稿")
-    expect(guest.locator(".chat-head b")).to_have_text("Encrypted chat")
+    expect(guest.locator(".chat-head b")).to_have_text("Connected · Encrypted")
     expect(guest.locator(".bubble")).to_have_text(message)
     expect(guest.locator(".bubble *")).to_have_count(0)
     # A non-HTTP URL remains a text node, never a clickable link.
@@ -313,6 +347,11 @@ def run(browser, site):
     assert {"create", "join", "offer", "answer"} <= {f["type"] for f in frames}
     for frame in frames:
         assert frame["action"] == "sendmessage"
+        if frame["type"] in ("create", "join", "resume"):
+            assert frame.pop("transport") == "cloudflare-turn"
+        for line in [frame.get("candidate", ""), *frame.get("sdp", "").splitlines()]:
+            if line.startswith(("candidate:", "a=candidate:")):
+                assert line.split()[6:8] == ["typ", "relay"]
         if frame["type"] in ("offer", "answer") and "snapshot" in frame:
             assert frame.pop("snapshot") is True
             assert frame.pop("code") == code
@@ -361,38 +400,25 @@ def run(browser, site):
 def check_relay(browser):
     def client(with_turn):
         page = browser.new_page(locale="en-US")
-        apply_local_headers(page)
-        if with_turn:
-            # Only supply credentials via local signaling. Both ICE transports
-            # and the selected candidate pair come from real browser WebRTC.
-            page.add_init_script("""{
-              window.RTCPeerConnection = class extends RTCPeerConnection {
-                constructor(config) { super(config); window.pc = this }
-              }
-              window.WebSocket = class extends WebSocket {
-                set onmessage(cb) {
-                  super.onmessage = event => {
-                    const data = JSON.parse(event.data)
-                    data.iceServers = [{ urls: ['stun:127.0.0.1:3478', 'turn:127.0.0.1:3478'],
-                                         username: 'imlocal', credential: 'test-only' }]
-                    cb({data: JSON.stringify(data)})
-                  }
-                }
-              }
-            }""")
+        apply_local_headers(page, relay=with_turn)
         page.goto("http://127.0.0.1:3000")
-        page.check("#relay-only")
+        expect(page.locator("#relay-only")).to_have_count(0)
+        expect(page.locator(".transport")).to_contain_text("Not connected")
         return page
 
     host = client(False)
     host.click(".actions .primary")
     expect(host.locator("#pair-error")).to_contain_text("TURN unavailable")
     host.close()
-    if os.environ.get("WEBIM_TEST_LOCAL_TURN") != "1":
-        return
     host, peer = client(True), client(True)
     host.click(".actions .primary")
     host.wait_for_selector(".ticket")
+    expect(host.locator(".transport")).to_contain_text("Credentials ready")
+    host.evaluate("""() => {
+        const saved = JSON.parse(localStorage.getItem('webim-session'))
+        saved.relayOnly = false
+        localStorage.setItem('webim-session', JSON.stringify(saved))
+    }""")
     host.reload()
     host.wait_for_selector(".ticket")
     peer.fill(".choices input", host.inner_text(".ticket strong"))
@@ -403,8 +429,19 @@ def check_relay(browser):
           const stats = await pc.getStats()
           const pair = [...stats.values()].find(x => x.type === 'candidate-pair' && x.nominated)
           return pc.getConfiguration().iceTransportPolicy === 'relay' &&
-            stats.get(pair.localCandidateId).candidateType === 'relay'
+            stats.get(pair.localCandidateId).candidateType === 'relay' &&
+            stats.get(pair.remoteCandidateId).candidateType === 'relay'
         }""")
+        expect(page.locator(".identity small")).to_contain_text("Cloudflare TURN · Verified")
+    host.evaluate("""() => {
+        Object.defineProperty(pc, 'connectionState', {configurable:true, value:'disconnected'})
+        pc.dispatchEvent(new Event('connectionstatechange'))
+    }""")
+    expect(host.locator(".identity b")).to_have_text("Reconnecting…")
+    expect(host.locator("#draft")).to_be_disabled()
+    host.evaluate("delete pc.connectionState; pc.dispatchEvent(new Event('connectionstatechange'))")
+    expect(host.locator(".identity b")).to_have_text("Connected · Encrypted")
+    expect(host.locator("#draft")).to_be_enabled()
     host.close()
     peer.close()
 

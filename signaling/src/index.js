@@ -4,6 +4,7 @@ import {
   ApiGatewayManagementApiClient,
   PostToConnectionCommand,
 } from '@aws-sdk/client-apigatewaymanagementapi'
+import { withTurn } from './turn.js'
 import { admit } from './budget.js'
 import { service } from './service.js'
 
@@ -16,7 +17,7 @@ const post = (ConnectionId, payload) =>
       Data: Buffer.from(JSON.stringify(payload)),
     }),
   )
-const handle = service(db, process.env.ROOMS, process.env.CONNECTIONS, post)
+const handle = service(db, process.env.ROOMS, process.env.CONNECTIONS, withTurn(post))
 
 export async function handler({ requestContext, body }) {
   const { routeKey, connectionId } = requestContext

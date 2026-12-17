@@ -29,6 +29,15 @@ impl Language {
                 "浏览器安全随机数不可用",
                 "Secure randomness is unavailable in this browser.",
             ),
+            "relay_down" => self.choose("中继不可用", "Unavailable"),
+            "offline" => self.choose("未连接", "Not connected"),
+            "disconnected" => self.choose("已断开", "Disconnected"),
+            "waiting" => self.choose("已获取中继凭据", "Credentials ready"),
+            "relaying" => self.choose("正在连接中继…", "Connecting to relay…"),
+            "retrying" => self.choose("正在恢复配对…", "Resuming pairing…"),
+            "connected" => self.choose("已加密连接", "Connected · Encrypted"),
+            "interrupted_link" => self.choose("连接中断，正在恢复…", "Reconnecting…"),
+            "lost" => self.choose("连接已丢失，请重新配对。", "Connection lost. Pair again."),
             "connecting" => {
                 self.choose("正在连接信令服务…", "Connecting to the signaling service…")
             }
@@ -50,7 +59,7 @@ impl Language {
                 "Too many requests. Please try later.",
             ),
             "failed" => self.choose(
-                "直连失败，请检查网络并重新配对",
+                "连接失败，请检查网络并重新配对",
                 "Connection failed. Check your network and try again.",
             ),
             "left" => self.choose("对方已断开连接", "The other person disconnected."),
