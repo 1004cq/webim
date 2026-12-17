@@ -257,6 +257,46 @@ impl Session {
 mod tests {
     use super::*;
 
+    // Generated independently with Python cryptography, see tests/ratchet_vector.py.
+    // Fixed keys exist only in native tests.
+    #[test]
+    fn wim3_known_answer() {
+        fn fixed(n: u8) -> StaticSecret {
+            StaticSecret::from([n; 32])
+        }
+        let hello = |start: u8| {
+            let mut out = VERSION.to_vec();
+            for n in start..start + 4 {
+                out.extend_from_slice(PublicKey::from(&fixed(n)).as_bytes());
+            }
+            out
+        };
+        let mut guest = Session {
+            secret: Some(fixed(5)),
+            public: hello(5),
+            initial: (6..=8).map(fixed).collect(),
+            ratchets: vec![],
+            send: vec![],
+            recv: vec![],
+        };
+        assert_eq!(
+            guest.establish(&hello(1), false).unwrap(),
+            "4E7D 8C36 0332 64C7"
+        );
+        let bytes = |hex: &str| {
+            (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let frame = bytes("57db4b359f23ae5e146e4e2512056704722506348c150c14753d0c933d04d4218cfa0a81a802e8e1ba1ac50c1eaf668f3a3070a66f");
+        assert_eq!(guest.open(0, &frame).unwrap(), b"ready");
+        assert_eq!(
+            guest.ratchets[0].root.as_slice(),
+            bytes("aaba5aa787b3f8a38571cc651b4879483b03639c3c252ac238714150d2185ec6")
+        );
+    }
+
     #[test]
     fn nonce_layout_and_exhaustion() {
         let mut stream = Stream {

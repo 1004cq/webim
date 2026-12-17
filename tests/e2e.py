@@ -217,7 +217,7 @@ def run(browser, site):
     choose_setting(host, 'button[lang="en"]')
     expect(host.locator(".timer")).to_contain_text("Expires in")
     expect(host.locator(".ticket strong")).to_have_text(code)
-    guest.fill(".actions input", code.lower())
+    guest.fill(".choices input", code.lower())
     guest.click(".actions form button")
     for page in [host, guest]:
         page.wait_for_selector(".chat")
@@ -330,7 +330,7 @@ def run(browser, site):
         expect(page.locator(".bubble")).to_have_count(0)
     host.set_viewport_size({"width": 1240, "height": 800})
     expect(guest.locator(".error")).to_have_text("The other person disconnected.")
-    guest.fill(".actions input", code)
+    guest.fill(".choices input", code)
     guest.click(".actions form button")
     expect(guest.locator(".error")).to_contain_text("already used", timeout=15000)
     choose_setting(guest, 'button[lang="zh-CN"]')
@@ -338,7 +338,7 @@ def run(browser, site):
     # A fresh pairing gets fresh keys. Reload one live peer with unsent text.
     host.click(".actions .primary")
     host.wait_for_selector(".ticket")
-    guest.fill(".actions input", host.inner_text(".ticket strong"))
+    guest.fill(".choices input", host.inner_text(".ticket strong"))
     guest.click(".actions form button")
     for page in [host, guest]:
         page.wait_for_selector(".chat")
@@ -395,7 +395,7 @@ def check_relay(browser):
     host.wait_for_selector(".ticket")
     host.reload()
     host.wait_for_selector(".ticket")
-    peer.fill(".actions input", host.inner_text(".ticket strong"))
+    peer.fill(".choices input", host.inner_text(".ticket strong"))
     peer.click(".actions form button")
     confirm_codes(host, peer)
     for page in [host, peer]:
@@ -466,7 +466,7 @@ def recovery(browser):
         host, guest = mobile(), mobile()
         host.click(".actions .primary")
         host.wait_for_selector(".ticket")
-        guest.fill(".actions input", host.inner_text(".ticket strong"))
+        guest.fill(".choices input", host.inner_text(".ticket strong"))
         return host, guest
 
     def verify(host, guest):
