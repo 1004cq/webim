@@ -267,6 +267,15 @@ fn App() -> impl IntoView {
                     }).collect_view()}
                     <span role="alert">{move || lang.get().status(&error.get())}</span>
                 </div>
+                <label class="expiry" hidden=locked>
+                    {tr("我发送的内容自动清除", "Auto-delete my messages and files")}
+                    <select id="expiry" disabled=locked>
+                        <option value="0">{tr("关闭", "Off")}</option>
+                        <option value="30">{tr("30 秒", "30 sec")}</option>
+                        <option value="300">{tr("5 分钟", "5 min")}</option>
+                        <option value="3600">{tr("1 小时", "1 hour")}</option>
+                    </select>
+                </label>
                 <form class="compose" on:submit=move |ev| { ev.prevent_default(); send_text(); }>
                     <label class="attach" title=tr("发送文件", "Send a file")>
                         <Icon path="M21 11 11 21A6 6 0 0 1 3 12L14 2a4 4 0 0 1 6 6L9 18a2 2 0 0 1-3-3L16 6"/>

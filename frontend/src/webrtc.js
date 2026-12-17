@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id)
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
+const TTL = [0, 30, 300, 3600]
 const CONTROL = 0,
   MESSAGE = 1,
   FILE = 2
@@ -52,6 +53,9 @@ export function disconnect(reason = '') {
   s.ws?.close()
   s.pc?.close()
   s.keys.free()
+  clearInterval(s.expiryTimer)
+  s.expiring.clear()
+  $('expiry').value = '0'
   for (const url of s.urls) URL.revokeObjectURL(url)
   $('messages').replaceChildren()
   $('draft').value = ''
@@ -69,6 +73,7 @@ function pairing(s) {
 // binding on return, but retain the PC and in-memory keys if still viable.
 function revive() {
   const s = current
+  if (s?.ready) return sweep(s)
   if (!s || !pairing(s) || document.hidden) return
   clearTimeout(s.watch)
   openSocket(s)
@@ -181,7 +186,8 @@ function start(keys, code, url, ice, notify, saved) {
     epoch: 0,
     pending: Promise.resolve(),
     early: [],
-    urls: [],
+    urls: new Set(),
+    expiring: new Map(),
   })
   try {
     $('relay-only').checked = s.relayOnly
@@ -462,7 +468,7 @@ function setupPeer(s) {
         // final control ACK, but never both authenticated confirmations.
         if (!s.ready || !s.localVerified || !s.peerVerified) throw Error()
         const plain = s.keys.open(id, new Uint8Array(data))
-        if (id === MESSAGE) showText(decoder.decode(plain), false)
+        if (id === MESSAGE) showText(decoder.decode(plain.subarray(1)), false, TTL[plain[0]])
         else receiveFile(s, plain)
       } catch {
         disconnect('auth')
@@ -546,10 +552,16 @@ export function send_text() {
   if (!s?.unlocked || !text) return
   if (s.channels[MESSAGE].bufferedAmount > 256 * 1024) return s.notify('error', 'busy')
   try {
-    send(s, MESSAGE, encoder.encode(text))
+    // The lifetime is authenticated inside the frame, never sent to signaling.
+    const ttl = Number($('expiry').value)
+    const bytes = encoder.encode(text)
+    const payload = new Uint8Array(bytes.length + 1)
+    payload[0] = TTL.indexOf(ttl)
+    payload.set(bytes, 1)
+    send(s, MESSAGE, payload)
     draft.value = ''
     s.notify('error', '')
-    showText(text, true)
+    showText(text, true, ttl)
     draft.focus()
   } catch {
     disconnect('failed')
@@ -591,10 +603,11 @@ export async function send_file() {
   s.notify('upload', 'sending')
   try {
     const { name, size, type } = file
+    const ttl = Number($('expiry').value)
     const channel = s.channels[FILE]
     const report = progress(s, 'upload', size)
     if (channel.bufferedAmount > HIGH_WATER) await waitForDrain(channel)
-    send(s, FILE, encoder.encode(JSON.stringify({ name, size, type })))
+    send(s, FILE, encoder.encode(JSON.stringify({ name, size, type, ttl })))
     // Batch disk reads only. Each ordered frame still advances its own
     // ratchet exactly once and has room for the 32-byte DH header and 16-byte tag.
     for (let offset = 0; offset < size; offset += READ_SIZE) {
@@ -607,7 +620,7 @@ export async function send_file() {
         report(offset + i + part.length)
       }
     }
-    showFile(s, file, name, true)
+    showFile(s, file, name, true, ttl)
     s.notify('upload', '')
     s.sending = false
   } catch {
@@ -617,8 +630,9 @@ export async function send_file() {
 
 function receiveFile(s, bytes) {
   if (!s.incoming) {
-    const { name, size, type } = JSON.parse(decoder.decode(bytes))
+    const { name, size, type, ttl } = JSON.parse(decoder.decode(bytes))
     if (
+      !TTL.includes(ttl) ||
       typeof name !== 'string' ||
       typeof type !== 'string' ||
       !Number.isSafeInteger(size) ||
@@ -626,7 +640,7 @@ function receiveFile(s, bytes) {
       size > LIMIT
     )
       throw Error()
-    s.incoming = { name, size, type, parts: [], received: 0, report: progress(s, 'download', size) }
+    s.incoming = { name, size, type, ttl, parts: [], received: 0, report: progress(s, 'download', size) }
   } else {
     const f = s.incoming
     if (bytes.length !== Math.min(f.size - f.received, CHUNK)) throw Error()
@@ -635,20 +649,53 @@ function receiveFile(s, bytes) {
   }
   const f = s.incoming
   if (f.received === f.size) {
-    showFile(s, new Blob(f.parts, { type: f.type }), f.name, false)
+    showFile(s, new Blob(f.parts, { type: f.type }), f.name, false, f.ttl)
     s.incoming = null
     s.notify('download', '')
   } else f.report(f.received)
 }
 
 // Never inject peer HTML or fetch external previews.
-function append(node, own) {
+// Browser suspension delays callbacks. Sweep again before resuming chat.
+// Downloads, screenshots and copies outside this page cannot be revoked.
+function sweep(s) {
+  const now = Date.now()
+  for (const [node, { deadline, url }] of s.expiring) {
+    if (deadline > now) continue
+    node.remove()
+    s.expiring.delete(node)
+    if (url) {
+      const video = node.querySelector('video')
+      if (video) {
+        video.pause()
+        video.removeAttribute('src')
+        video.load()
+      }
+      URL.revokeObjectURL(url)
+      s.urls.delete(url)
+    }
+  }
+  if (!s.expiring.size) {
+    clearInterval(s.expiryTimer)
+    s.expiryTimer = null
+  }
+}
+
+function append(node, own, ttl, url) {
+  if (!TTL.includes(ttl)) throw Error()
+  if (ttl) {
+    const s = current
+    const duration = { 30: '30s', 300: '5m', 3600: '1h' }
+    node.dataset.expiry = '◷ ' + duration[ttl]
+    s.expiring.set(node, { deadline: Date.now() + ttl * 1000, url })
+    s.expiryTimer ??= setInterval(() => sweep(s), 1000)
+  }
   const log = $('messages')
   node.className = own ? 'bubble own' : 'bubble'
   log.append(node)
   log.scrollTop = log.scrollHeight
 }
-function showText(text, own) {
+function showText(text, own, ttl) {
   let link
   try {
     link = new URL(text)
@@ -661,20 +708,20 @@ function showText(text, own) {
     const title = document.createElement('b')
     title.textContent = '↗  ' + link.host
     a.append(title, link.href)
-    append(a, own)
+    append(a, own, ttl)
   } else {
     const p = document.createElement('div')
     p.textContent = text
-    append(p, own)
+    append(p, own, ttl)
   }
 }
 
-function showFile(s, file, name, own) {
+function showFile(s, file, name, own, ttl) {
   const image = /^image\/(png|jpeg|gif|webp|avif)$/.test(file.type)
   const video = /^video\/(mp4|webm|ogg)$/.test(file.type)
   const blob = image || video ? file : file.slice(0, file.size, 'application/octet-stream')
   const url = URL.createObjectURL(blob)
-  s.urls.push(url)
+  s.urls.add(url)
   const box = document.createElement('div')
   if (image || video) {
     const preview = document.createElement(image ? 'img' : 'video')
@@ -690,5 +737,5 @@ function showFile(s, file, name, own) {
   a.download = name
   a.textContent = '↓  ' + name + ' · ' + Math.ceil(file.size / 1024) + ' KiB'
   box.append(a)
-  append(box, own)
+  append(box, own, ttl, url)
 }

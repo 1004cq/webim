@@ -41,7 +41,7 @@ def wait_until(page, condition):
 
 
 def confirm_codes(first, second):
-    controls = ["#draft", ".compose button", "#attachment"]
+    controls = ["#draft", ".compose button", "#attachment", "#expiry"]
     for page in [first, second]:
         page.wait_for_selector(".verification")
         expect(page.locator(".verification button")).to_be_enabled()
@@ -509,6 +509,33 @@ def recovery(browser):
     host.evaluate("releaseAck()")
     expect(guest.locator("#draft")).to_be_enabled()
     expect(guest.locator(".bubble")).to_have_text("first")
+    host.close()
+    guest.close()
+
+    # Lifetime is an encrypted per-item setting. Simulate returning from
+    # suspension after the deadline, without waiting 30 real seconds.
+    host, guest = start()
+    guest.click(".actions form button")
+    confirm_codes(host, guest)
+    host.select_option("#expiry", "30")
+    host.fill("#draft", "temporary")
+    host.press("#draft", "Enter")
+    host.set_input_files("#attachment", {"name": "temporary.txt", "mimeType": "text/plain", "buffer": b"hello"})
+    guest.fill("#draft", "kept")
+    guest.press("#draft", "Enter")
+    for page in [host, guest]:
+        expect(page.locator(".bubble[data-expiry]")).to_have_count(2)
+        expect(page.locator(".bubble")).to_have_count(3)
+        page.evaluate("""() => {
+          const now = Date.now()
+          Date.now = () => now + 31000
+          window.removed = []
+          const revoke = URL.revokeObjectURL
+          URL.revokeObjectURL = url => { removed.push(url); revoke.call(URL, url) }
+          document.dispatchEvent(new Event('visibilitychange'))
+        }""")
+        expect(page.locator(".bubble")).to_have_text("kept")
+        assert page.evaluate("removed.length === 1")
     host.close()
     guest.close()
 

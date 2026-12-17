@@ -133,16 +133,24 @@ const FAQ: &[Section] = &[
 
 const PRIVACY: &[Section] = &[
     Section {
+        zh: ("自动清除", "默认关闭。可为接下来发送的消息和文件选择清除时间，两端各自从内容显示时计时。后台暂停期间可能延迟到页面恢复。此功能只清理聊天页面，无法擦除截图、下载、转发或其他副本，也不能强制修改过的客户端删除数据。"),
+        en: ("Auto-delete", "Off by default. Choose a lifetime for future outgoing messages and files. Each device starts its timer on display. A suspended page may clear on return. This only removes items from chat, not screenshots, downloads or other copies. Modified clients may keep them."),
+    },
+    Section {
+        zh: ("仅用 TURN 中继", "在配对前勾选，限制此浏览器只使用中继候选，不向对方提供直连地址。双方都要隐藏 IP 时需各自勾选。中继不可用时连接会停止。网络服务商和中继仍可能知道你的 IP。"),
+        en: ("TURN only", "Enable before pairing to withhold direct candidates from your peer. Each person must opt in to protect their own IP. Pairing stops if TURN is unavailable. Providers and relays can still see network addresses."),
+    },
+    Section {
         zh: ("聊天内容", "webim 无需注册。浏览器在发送前对文字、文件名和文件内容进行端到端加密。信令服务不保存聊天历史。对方可以保存、截图或转发收到的内容。"),
         en: ("Chat content", "webim requires no account. Your browser encrypts messages, file names and file contents end to end before sending. The signaling service keeps no chat history. Recipients can save, capture or share what they receive."),
     },
     Section {
-        zh: ("浏览器存储", "浏览器使用 localStorage 保存语言、外观偏好和配对期间的连接码、角色、到期时间、尝试序号及恢复凭据。配对取消或加密连接建立时会清除本地恢复凭据。聊天密钥、消息和文件不会写入这项存储。"),
-        en: ("Browser storage", "Local storage holds language and theme settings. During pairing it also holds the code, role, expiry, attempt number and recovery credentials. Canceling or establishing the encrypted connection clears the local credentials. Chat keys, messages and files stay out of local storage."),
+        zh: ("浏览器存储", "浏览器使用 localStorage 保存语言、外观偏好和配对期间的连接码、角色、到期时间、尝试序号、中继选项及短期轮换凭据。配对取消或加密连接建立时会清除本地恢复凭据。聊天密钥、消息和文件不会写入这项存储。"),
+        en: ("Browser storage", "Local storage holds language and theme settings. During pairing it also holds the code, role, expiry, attempt number, relay choice and rotating credentials. Canceling or establishing the encrypted connection clears the local credentials. Chat keys, messages and files stay out of local storage."),
     },
     Section {
-        zh: ("配对与保留时间", "信令服务暂存连接码、连接标识、恢复凭据和建立连接所需的网络信息。连接码 5 分钟内有效，加入后可恢复配对 5 分钟。服务收到握手完成通知后清除恢复凭据和协商描述。过期数据不再用于配对，实际删除可能延迟。"),
-        en: ("Pairing and retention", "The signaling service temporarily stores codes, connection IDs, recovery credentials and network details. Codes last 5 minutes. Recovery lasts 5 minutes after joining. On receiving the handshake completion notice, the service removes credentials and session descriptions. Expired records cannot be used for pairing and may be deleted later."),
+        zh: ("配对与保留时间", "信令服务暂存连接码、连接标识、恢复凭据摘要和建立连接所需的网络信息。连接码 5 分钟内有效，加入后可恢复配对 5 分钟。服务收到握手完成通知后清除恢复凭据和协商描述。过期数据不再用于配对，实际删除可能延迟。"),
+        en: ("Pairing and retention", "The signaling service temporarily stores codes, connection IDs, credential digests and network details. Codes last 5 minutes. Recovery lasts 5 minutes after joining. On receiving the handshake completion notice, the service removes credentials and session descriptions. Expired records cannot be used for pairing and may be deleted later."),
     },
     Section {
         zh: ("网络与服务提供商", "对方可能获知你的 IP 地址。根据部署方式，AWS 或 Cloudflare 可处理 IP 地址、连接时间和流量等信息。Cloudflare 信令使用 IP 地址的哈希值限制滥用。无法直连时，TURN 中继会转发加密数据。"),

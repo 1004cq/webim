@@ -297,3 +297,8 @@ progress { flex: 1; width: 0; accent-color: var(--ink); height: 10px }
   min-height: 44px; margin: 12px 0 -10px; color: var(--muted); font-size: 13px; cursor: pointer }
 .relay-option input { flex: none; width: 18px; min-height: 18px; height: 18px; margin: 0;
   accent-color: var(--ink); cursor: pointer }
+.expiry { display: flex; align-items: center; justify-content: flex-end; gap: 8px;
+  font-size: 12px; padding-inline: 12px; color: var(--muted); border-top: 1px solid var(--line) }
+.expiry select { min-height: 44px; font-size: 16px; background: var(--panel); color: var(--ink); border: 0 }
+.bubble[data-expiry]::after { content: attr(data-expiry); display: block; font: 12px/1.4 system-ui;
+  margin-top: 4px; text-align: end }
