@@ -25,6 +25,7 @@ if (ice) {
     const servers = JSON.parse(ice)
     if (!Array.isArray(servers)) throw new Error()
     for (const server of servers) {
+      if (!server || Object.keys(server).some(key => key !== "urls")) throw new Error()
       const urls = Array.isArray(server.urls) ? server.urls : [server.urls]
       if (
         !urls.length ||

@@ -45,6 +45,7 @@ test('rejects missing stages, insecure URLs, credentials and malformed ICE witho
     '[{}]',
     '[{"urls":[]}]',
     '[{"urls":"https://DO_NOT_LOG"}]',
+    '[{"urls":"turns:example.org","credential":"DO_NOT_LOG"}]',
   ]) {
     assert.equal(check(endpoint, ice), 1)
   }

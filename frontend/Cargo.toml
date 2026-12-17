@@ -21,7 +21,7 @@ zeroize = "1"
 version = "0.10"
 
 [dependencies.x25519-dalek]
-version = "2"
+version = "3"
 features = ["static_secrets"]
 
 [dependencies.hkdf]

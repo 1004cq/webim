@@ -3,6 +3,7 @@ frontend:
   phases:
     build:
       commands:
+        - bash scripts/audit-deps.sh
         - bash scripts/amplify-build.sh
   artifacts:
     baseDirectory: frontend/dist
