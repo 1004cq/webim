@@ -28,7 +28,7 @@ features = ["static_secrets"]
 version = "0.12"
 
 [dependencies.sha2]
-version = "0.10"
+version = "0.11"
 
 [profile.release]
 panic = "abort"
