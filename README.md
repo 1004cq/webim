@@ -7,6 +7,7 @@
 ## 安全选项
 
 - **强制 Cloudflare TURN**。双方创建、加入、恢复配对时只能使用认证的 turn.cloudflare.com 中继。取不到凭据、超出配额或中继不可用时停止配对，不尝试直连。首页显示配对进度，聊天页分别显示加密连接和安全码核对状态。短暂掉线时暂停发送，20 秒未恢复则结束会话。
+- **文件回执**。短暂掉线时暂停排队，恢复后继续传输。对方浏览器完整接收并返回加密回执后，发送方才显示文件气泡。回执不能证明对方已阅读或保存。最后一帧排队后 60 秒仍未收到回执，会提示向对方确认，聊天可以继续。双方都应更新客户端，旧版接收方无法返回回执。
 - **自动清除**默认关闭，可为接下来发送的文字、链接和文件设置 30 秒、5 分钟或 1 小时。两端各自从显示时开始计时，页面暂停可能延迟清除。截图和已保存副本不受影响。
 - **WIM3** 使用每通道独立的 DH 棘轮与逐帧对称棘轮。旧版无法互通，双方需刷新并重新配对。此实现仍待独立审计。详见[协议、安全边界与审计说明](docs/security-review.md)。
 
@@ -45,13 +46,15 @@ npm start
 
 ## 更新 Cloudflare Pages 前端
 
-在仓库根目录执行以下命令，复用现有的同域信令服务。
+在仓库根目录执行以下命令，使用独立的信令子域名。
 
 ```sh
-WEBIM_SIGNAL_URL=wss://webim.cq.je/signal bash scripts/amplify-build.sh
+WEBIM_SIGNAL_URL=wss://signal.cq.je/signal bash scripts/amplify-build.sh
 ```
 
-将 `frontend/dist` 的内容发布到 Pages，确保根目录包含 `index.html`、`_headers` 和 `snippets/`。前端发布不会更新信令 Worker。先更新 Worker 并保留 `/signal` 路由、`SIGNALING` Durable Object 绑定及存储。必须在 Worker 设置 `TURN_KEY_ID` 与 `TURN_KEY_API_TOKEN`，后者使用 Secret。每次有授权的凭据请求均计入现有的每日 200 次预算，包括缓存命中和恢复配对。超额会阻止新配对。双方均需刷新到新版，旧连接码需要重新创建。
+将 `frontend/dist` 的内容发布到 Pages，确保根目录包含 `index.html`、`_headers` 和 `snippets/`。前端发布不会更新信令 Worker。先更新 Worker 并保留 `/signal` 路由、`SIGNALING` Durable Object 绑定及存储。必须在 Worker 设置 `TURN_KEY_ID` 与 `TURN_KEY_API_TOKEN`，后者使用 Secret。双方均需刷新到新版。
+
+Worker 按 UTC+8 自然日分别限制配对授权和上游 TURN 凭据请求，各 200 次。创建和首次加入各预扣一次授权，命中缓存也计数。通过身份校验的恢复和原加入请求重试不重复扣除授权。原页面单独等待时可复用内存中的凭据，重载后重新获取。未命中缓存时，上游请求仍受独立预算限制。以上预算不能限制实际中继流量费用。
 
 首页的 Open Graph 和 X 卡片使用同一张 1200 × 630 PNG。更换标志时，按 `scripts/share-card.html` 顶部说明重新渲染，并更新 `frontend/index.html` 和预览测试中的图片地址。发布后检查正式域名返回的 HTML 和 PNG，再刷新分享平台缓存。
 

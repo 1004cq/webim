@@ -147,8 +147,10 @@ export class Signaling {
   constructor(state, env) {
     this.state = state
     this.env = env
+    this.turnConfigured = !!env.TURN_KEY_ID && !!env.TURN_KEY_API_TOKEN
     this.rooms = new Map()
     this.conns = new Map()
+    this.creating = new Set()
     this.turnCache = null
     this.turnRequest = null
     this.budgets = new Map()
@@ -196,7 +198,7 @@ export class Signaling {
     await this.persist()
   }
 
-  async persist(code) {
+  async persist(code, saveUsage = false) {
     const time = now()
     const remove = []
     for (const [key, entry] of this.rooms) {
@@ -210,6 +212,7 @@ export class Signaling {
     for (const [key, counter] of this.budgets)
       if (counter.until <= time) this.budgets.delete(key)
     const changes = { conns: Object.fromEntries(this.conns), budgets: Object.fromEntries(this.budgets) }
+    if (saveUsage) changes.turnUsage = this.turnUsage
     if (code && this.rooms.has(code)) changes['room:' + code] = this.rooms.get(code)
     else if (code) remove.push('room:' + code)
     // No intervening await: Durable Object coalesces the binding and room writes.
@@ -241,21 +244,29 @@ export class Signaling {
     }
   }
 
-  async iceServers() {
-    // No credentials, exhausted quota or a provider error stops pairing.
-    if (!this.env.TURN_KEY_ID || !this.env.TURN_KEY_API_TOKEN) return []
+  // One admission per room role, even on a shared cache hit. Authenticated
+  // retries reuse that admission. Bound actual provider calls independently
+  // because hibernation clears the credential cache, but not room ownership.
+  reserveTurn(key) {
+    if (!this.turnConfigured) return false
     const day = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
     if (this.turnUsage.day !== day) this.turnUsage = { day, count: 0 }
-    if (this.turnUsage.count >= 200) return []
-    this.turnUsage.count++
-    // Count each delivery, including cache hits, before sharing a request.
-    await this.state.storage.put('turnUsage', this.turnUsage)
+    const used = this.turnUsage[key] ?? 0
+    if (used >= 200) return false
+    this.turnUsage[key] = used + 1
+    return true
+  }
+
+  async iceServers() {
+    if (!this.turnConfigured) return []
     if (this.turnCache && this.turnCache.until > Date.now()) return this.turnCache.servers
     this.turnRequest ??= this.fetchTurn().finally(() => { this.turnRequest = null })
     return this.turnRequest
   }
 
   async fetchTurn() {
+    if (!this.reserveTurn('fetches')) return []
+    await this.state.storage.put('turnUsage', this.turnUsage)
     try {
       const res = await fetch(
         `https://rtc.live.cloudflare.com/v1/turn/keys/${this.env.TURN_KEY_ID}/credentials/generate-ice-servers`,
@@ -274,7 +285,8 @@ export class Signaling {
       const data = await res.json()
       const servers = cloudflareServers(data.iceServers)
       if (!servers.length) return []
-      this.turnCache = { servers, until: Date.now() + 50 * 60 * 1000 }
+      // Leave more than both five-minute pairing windows on the one-hour TTL.
+      this.turnCache = { servers, until: Date.now() + 45 * 60 * 1000 }
       return servers
     } catch {
       return []
@@ -347,7 +359,7 @@ export class Signaling {
 
   idle(id) {
     const conn = this.conns.get(id)
-    return conn && conn.expiresAt > now() && !conn.code
+    return conn && conn.expiresAt > now() && !conn.code && !this.creating.has(id)
   }
 
   async create(id, instance) {
@@ -357,7 +369,17 @@ export class Signaling {
     const ipHash = this.conns.get(id)?.ipHash
     if (this.rooms.size >= 96 || (ipHash && !this.allow('create:' + ipHash, 30, 3600)))
       return this.post(id, { type: 'error', reason: 'limited' })
-    const iceServers = await this.iceServers()
+    if (!this.reserveTurn('count')) return this.post(id, relayError)
+    // A second frame on this socket must not spend another grant while
+    // the provider request is in flight. Never persist an in-flight lock.
+    this.creating.add(id)
+    let iceServers
+    try {
+      await this.state.storage.put('turnUsage', this.turnUsage)
+      iceServers = await this.iceServers()
+    } finally {
+      this.creating.delete(id)
+    }
     if (!iceServers.length) return this.post(id, relayError)
     // Recheck admission after waiting for the provider.
     if (!this.idle(id) || this.rooms.size >= 96) return this.post(id, invalid)
@@ -420,11 +442,24 @@ export class Signaling {
     const previous = entry[role + 'Attempt'] ?? 0
     if (!joining && previous && attempt <= previous)
       return this.post(id, { type: 'error', reason: 'superseded' })
+    // Only an authenticated, still-live page waiting alone can reuse its
+    // credentials. New pages and notifications to the other side need a grant.
+    const reuseIce = type === 'resume' && data.reuseIce === true && !!instance &&
+      entry[role + 'Instance'] === instance && !this.conns.has(other) &&
+      this.turnConfigured
     const restart = joining || (entry.peer && (!instance || instance !== entry[role + 'Instance']))
     const epoch = (entry.epoch ?? 0) + (restart ? 1 : 0)
     const rev = (entry.rev ?? 0) + 1
     const expiresAt = joining ? time + 300 : entry.expiresAt
 
+    // Reserve before publishing the single-use claim. No await here: two
+    // concurrent joins must never both acquire the guest grant.
+    if (joining && !this.reserveTurn('count')) {
+      this.rooms.delete(code)
+      await this.persist(code)
+      this.post(other, relayError)
+      return this.post(id, relayError)
+    }
     entry[role] = id
     entry[role + 'Token'] = successor
     if (type === 'resume' && role === 'peer') delete entry.peerClaim
@@ -439,12 +474,12 @@ export class Signaling {
       delete entry.answer
     }
     this.conns.get(id).code = code
-    await this.persist(code)
+    await this.persist(code, joining)
 
-    const iceServers = await this.iceServers()
+    const iceServers = reuseIce ? null : await this.iceServers()
     // A leave, replacement socket or completed handshake can win during TURN I/O.
     if (this.rooms.get(code) !== entry || entry.completed || entry[role] !== id) return
-    if (!iceServers.length) {
+    if (!reuseIce && !iceServers.length) {
       // Joining consumes the code. Retire both bindings on a failed grant.
       if (entry.rev === rev) {
         this.rooms.delete(code)
@@ -453,14 +488,15 @@ export class Signaling {
       }
       return this.post(id, relayError)
     }
-    if (!other) return this.post(id, { type: 'created', code, token: secret, expiresAt, rev, iceServers })
+    const grant = reuseIce ? { reuseIce: true } : { iceServers }
+    if (!other) return this.post(id, { type: 'created', code, token: secret, expiresAt, rev, ...grant })
     const state = { expiresAt, epoch, rev }
     const remote = this.conns.get(other)
     const online =
-      remote?.code === code &&
+      !reuseIce && remote?.code === code &&
       remote.expiresAt > now() &&
       this.post(other, { type: 'joined', ...state, iceServers })
-    this.post(id, { type: online ? 'joined' : 'waiting', token: secret, ...state, iceServers })
+    this.post(id, { type: online ? 'joined' : 'waiting', token: secret, ...state, ...grant })
     if (!restart) {
       const kind = role === 'host' ? 'answer' : 'offer'
       const latest = this.rooms.get(code)

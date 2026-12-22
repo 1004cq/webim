@@ -68,7 +68,11 @@ class LaunchSettings(unittest.TestCase):
         self.assertEqual(policy["script-src"], {"'self'", "'wasm-unsafe-eval'"})
         for key in ("script-src-attr", "object-src", "frame-ancestors", "frame-src", "worker-src", "manifest-src"):
             self.assertEqual(policy[key], {"'none'"})
-        self.assertEqual(policy["connect-src"], {"'self'", "wss://webim.cq.je/signal",
+        endpoint = "wss://signal.cq.je/signal"
+        steps = config(".github/workflows/security.yml")["jobs"]["release-check"]["steps"]
+        release = next(step for step in steps if step.get("run") == "bash scripts/amplify-build.sh")
+        self.assertEqual(release["env"]["WEBIM_SIGNAL_URL"], endpoint)
+        self.assertEqual(policy["connect-src"], {"'self'", endpoint,
             "wss://1pn9t9eneb.execute-api.ap-northeast-1.amazonaws.com/prod"})
         for feature in ("camera", "microphone", "display-capture", "geolocation", "usb", "payment"):
             self.assertIn(feature + "=()", headers["permissions-policy"].split(", "))

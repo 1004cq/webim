@@ -25,7 +25,11 @@ def apply_local_headers(page, *, relay=True):
             set(handler) {
               descriptor.set.call(this, event => {
                 const data = JSON.parse(event.data)
-                if (['created', 'joined', 'waiting'].includes(data.type)) {
+                if (data.type === 'waiting' && window.reuseRequested) {
+                  data.reuseIce = true
+                  window.reusedIce = true
+                  delete data.iceServers
+                } else if (['created', 'joined', 'waiting'].includes(data.type)) {
                   data.iceServers = [{
                     urls: ['stun:127.0.0.1', 'turn:turn.cloudflare.com.invalid:3478',
                            'turn:turn.cloudflare.com:3478?transport=udp'],
@@ -308,6 +312,7 @@ def run(browser, site):
     download = event.value
     assert download.suggested_filename == "sample.bin"
     assert hashlib.sha256(download.path().read_bytes()).digest() == hashlib.sha256(data).digest()
+    expect(host.locator("#attachment")).to_be_enabled()
     assert 0 < host.evaluate("window.fileReads") <= 10
     with guest.expect_download() as event:
         host.set_input_files("#attachment", {
@@ -320,6 +325,7 @@ def run(browser, site):
         "name": "screen.png", "mimeType": "image/png", "buffer": guest.screenshot(),
     })
     wait_until(host, "document.querySelector('.bubble img')?.naturalWidth > 0")
+    expect(guest.locator("#attachment")).to_be_enabled()
     guest.evaluate("""async () => {
         const canvas = document.createElement('canvas')
         const ctx = canvas.getContext('2d')
@@ -349,6 +355,8 @@ def run(browser, site):
         assert frame["action"] == "sendmessage"
         if frame["type"] in ("create", "join", "resume"):
             assert frame.pop("transport") == "cloudflare-turn"
+        if frame["type"] == "resume" and "reuseIce" in frame:
+            assert frame.pop("reuseIce") is True
         for line in [frame.get("candidate", ""), *frame.get("sdp", "").splitlines()]:
             if line.startswith(("candidate:", "a=candidate:")):
                 assert line.split()[6:8] == ["typ", "relay"]
@@ -433,15 +441,75 @@ def check_relay(browser):
             stats.get(pair.remoteCandidateId).candidateType === 'relay'
         }""")
         expect(page.locator(".identity small")).to_contain_text("Cloudflare TURN · Verified")
+    # Disconnect after metadata and one encrypted chunk, with the file
+    # DataChannel still open. Hold encrypted receipts independently of ICE.
     host.evaluate("""() => {
-        Object.defineProperty(pc, 'connectionState', {configurable:true, value:'disconnected'})
-        pc.dispatchEvent(new Event('connectionstatechange'))
+        const send = RTCDataChannel.prototype.send
+        window.framesSent = 0
+        RTCDataChannel.prototype.send = function(bytes) {
+            send.call(this, bytes)
+            if (this.label === 'file' && ++framesSent === 2) {
+                Object.defineProperty(pc, 'connectionState', {configurable:true, value:'disconnected'})
+                pc.dispatchEvent(new Event('connectionstatechange'))
+            }
+        }
     }""")
+    peer.evaluate("""() => {
+        const send = RTCDataChannel.prototype.send
+        window.receipts = []
+        RTCDataChannel.prototype.send = function(bytes) {
+            if (this.label === 'control') receipts.push(() => send.call(this, bytes))
+            else send.call(this, bytes)
+        }
+    }""")
+    payload = os.urandom(65536)
+    host.set_input_files("#attachment", {
+        "name": "pause.bin", "mimeType": "application/octet-stream", "buffer": payload,
+    })
+    expect(host.locator(".feedback label").first).to_contain_text("Transfer paused")
+    expect(peer.locator(".feedback label").last).to_contain_text("Receiving")
+    assert host.evaluate("framesSent") == 2
     expect(host.locator(".identity b")).to_have_text("Reconnecting…")
     expect(host.locator("#draft")).to_be_disabled()
     host.evaluate("delete pc.connectionState; pc.dispatchEvent(new Event('connectionstatechange'))")
     expect(host.locator(".identity b")).to_have_text("Connected · Encrypted")
     expect(host.locator("#draft")).to_be_enabled()
+    with peer.expect_download() as event:
+        peer.locator('a[download="pause.bin"]').click()
+    assert event.value.path().read_bytes() == payload
+    expect(host.locator(".feedback label").first).to_contain_text("Waiting for receipt")
+    expect(host.locator(".bubble")).to_have_count(0)
+    expect(host.locator("#attachment")).to_be_disabled()
+    peer.evaluate("receipts.shift()()")
+    expect(host.locator('a[download="pause.bin"]')).to_be_visible()
+    expect(host.locator("#attachment")).to_be_enabled()
+
+    # A timeout leaves delivery unknown. A late ACK must not confirm the
+    # next file, even when both files are empty and share the same name.
+    host.evaluate("""() => {
+        const schedule = window.setTimeout
+        window.setTimeout = (fn, ms, ...args) => {
+            if (ms === 60000) window.expireReceipt = fn
+            return schedule(fn, ms, ...args)
+        }
+    }""")
+    empty = {"name": "empty.bin", "mimeType": "application/octet-stream", "buffer": b""}
+    host.set_input_files("#attachment", empty)
+    wait_until(peer, "receipts.length === 1")
+    host.evaluate("expireReceipt()")
+    expect(host.locator(".feedback [role=alert]")).to_contain_text("No file receipt")
+    expect(host.locator("#attachment")).to_be_enabled()
+    host.set_input_files("#attachment", empty)
+    wait_until(peer, "receipts.length === 2")
+    peer.evaluate("receipts.shift()()")
+    peer.fill("#draft", "still connected")
+    peer.press("#draft", "Enter")
+    expect(host.locator(".bubble:not(.own)")).to_have_text("still connected")
+    expect(host.locator('a[download="empty.bin"]')).to_have_count(0)
+    expect(host.locator("#attachment")).to_be_disabled()
+    peer.evaluate("receipts.shift()()")
+    expect(host.locator('a[download="empty.bin"]')).to_have_count(1)
+    expect(host.locator("#attachment")).to_be_enabled()
     host.close()
     peer.close()
 
@@ -470,7 +538,10 @@ def recovery(browser):
                 send(raw) {
                     const data = JSON.parse(raw)
                     if (data.snapshot) window.snapshot = data.type
-                    if (data.type === 'resume') window.resumed = true
+                    if (data.type === 'resume') {
+                        window.resumed = true
+                        window.reuseRequested = data.reuseIce === true
+                    }
                     super.send(raw)
                 }
             }
@@ -600,6 +671,7 @@ def recovery(browser):
     wait_until(host, "socket.readyState === WebSocket.CLOSED")
     guest.evaluate("foreground()")
     wait_until(guest, "window.snapshot === 'answer'")
+    assert guest.evaluate("window.reusedIce === true")
     guest.evaluate("suspend()")
     wait_until(guest, "socket.readyState === WebSocket.CLOSED")
     host.evaluate("foreground()")

@@ -18,7 +18,7 @@ customHeaders:
           script-src-elem 'self';
           script-src-attr 'none';
           style-src 'self';
-          connect-src 'self' wss://webim.cq.je/signal wss://1pn9t9eneb.execute-api.ap-northeast-1.amazonaws.com/prod;
+          connect-src 'self' wss://signal.cq.je/signal wss://1pn9t9eneb.execute-api.ap-northeast-1.amazonaws.com/prod;
           worker-src 'none';
           frame-src 'none';
           manifest-src 'none';

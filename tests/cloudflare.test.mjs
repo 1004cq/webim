@@ -22,7 +22,7 @@ async function service(env = {}, disk = {}) {
       },
     },
   }
-  const worker = new Signaling(state, env)
+  const worker = new Signaling(state, env.fixture ? turn : env)
   await state.ready
   if (env.fixture) worker.iceServers = async () => servers
   const replies = {}
@@ -47,7 +47,7 @@ test('one racing join wins and only the original guest can recover after a cold 
   assert.equal(replies[loser].reason, 'expired')
   assert.equal(disk.conns[winner].code, code)
   assert.equal(disk.conns[loser].code, undefined)
-  assert.equal(disk.turnUsage, undefined)
+  assert.equal(disk.turnUsage.count, 2)
   const next = await service({ fixture: true }, disk)
   next.connect('retry')
   await next.worker.bind('retry', { ...join(loser), attempt: 2 })
@@ -79,20 +79,103 @@ test('late TURN replies cannot reopen a canceled pairing', async () => {
   assert.equal(worker.rooms.has(code), false)
 })
 
-test('concurrent TURN requests share a fetch but each counts toward the daily limit', async t => {
+test('concurrent new rooms share a fetch but each counts toward the daily limit', async t => {
   const disk = {}
-  const { worker } = await service(turn, disk)
+  const { worker, connect, replies } = await service(turn, disk)
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ iceServers: servers }))
-  assert.deepEqual(await Promise.all([worker.iceServers(), worker.iceServers()]), [servers, servers])
-  assert.deepEqual(await worker.iceServers(), servers)
+  for (const id of ['a', 'b', 'c', 'd', 'e']) connect(id)
+  await Promise.all(['a', 'b'].map(id => worker.create(id, '')))
+  await worker.create('c', '')
+  for (const id of ['a', 'b', 'c']) assert.deepEqual(replies[id].iceServers, servers)
   assert.equal(fetch.mock.callCount(), 1)
   assert.equal(disk.turnUsage.count, 3)
+  assert.equal(disk.turnUsage.fetches, 1)
   worker.turnUsage.count = 199
-  assert.deepEqual(await worker.iceServers(), servers)
-  assert.deepEqual(await worker.iceServers(), fallback)
+  await worker.create('d', '')
+  await worker.bind('e', { type: 'join', code: replies.d.code })
+  assert.equal(replies.e.reason, 'relay')
+  assert.equal(replies.d.reason, 'relay')
   const next = await service(turn, disk)
-  assert.deepEqual(await next.worker.iceServers(), fallback)
+  next.connect('blocked')
+  await next.worker.create('blocked', '')
+  assert.equal(next.replies.blocked.reason, 'relay')
   assert.equal(fetch.mock.callCount(), 1)
+})
+
+test('duplicate create during TURN I/O cannot spend a second admission', async () => {
+  const { worker, connect, replies } = await service(turn)
+  connect('host')
+  const started = Promise.withResolvers()
+  const grant = Promise.withResolvers()
+  worker.iceServers = () => { started.resolve(); return grant.promise }
+  const first = worker.create('host', '')
+  await started.promise
+  await worker.create('host', '')
+  assert.equal(replies.host.reason, 'invalid')
+  grant.resolve(servers)
+  await first
+  assert.equal(replies.host.type, 'created')
+  assert.equal(worker.turnUsage.count, 1)
+})
+
+test('24 waiting polls, lost join reply and cold resumes share two TURN admissions', async t => {
+  const disk = {}
+  let ms = Date.UTC(2026, 0, 2)
+  t.mock.method(Date, 'now', () => ms)
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ iceServers: servers }))
+  const { worker, connect, replies } = await service(turn, disk)
+  connect('host')
+  await worker.create('host', '')
+  const { code, token: hostToken } = replies.host
+  worker.conns.delete('host')
+  const instance = 'I'.repeat(32)
+  const join = { type: 'join', code, claim: 'P'.repeat(32), instance }
+  connect('guest')
+  await worker.bind('guest', { ...join, attempt: 1 })
+  connect('retry')
+  await worker.bind('retry', { ...join, attempt: 2 })
+  let token = replies.retry.token
+  for (let i = 0; i < 24; i++) {
+    ms += 12000
+    const id = 'poll' + i
+    // Even if the DO hibernates between all 24 polls, no provider request.
+    const poll = await service(turn, disk)
+    poll.connect(id)
+    await poll.worker.bind(id, { type: 'resume', code, token, instance, reuseIce: true, attempt: i + 3 })
+    assert.equal(poll.replies[id].type, 'waiting')
+    assert.equal(poll.replies[id].reuseIce, true)
+    assert.equal(poll.replies[id].iceServers, undefined)
+    token = poll.replies[id].token
+  }
+  assert.equal(disk.turnUsage.count, 2)
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.ok(!JSON.stringify(disk).includes('temporary'))
+  disk.turnUsage.count = 200
+  const cold = await service(turn, disk)
+  cold.connect('reload')
+  await cold.worker.bind('reload', {
+    type: 'resume', code, token, instance: 'N'.repeat(32), reuseIce: true, attempt: 27,
+  })
+  assert.deepEqual(cold.replies.reload.iceServers, servers)
+  cold.connect('return')
+  await cold.worker.bind('return', { type: 'resume', code, token: hostToken, attempt: 1 })
+  assert.equal(cold.replies.return.type, 'joined')
+  assert.equal(disk.turnUsage.count, 200)
+  assert.equal(disk.turnUsage.fetches, 2)
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+test('provider budget survives hibernation and resets on the next UTC+8 day', async t => {
+  let ms = Date.UTC(2026, 0, 2, 15, 59, 59)
+  t.mock.method(Date, 'now', () => ms)
+  const disk = { turnUsage: { day: '2026-01-02', count: 12, fetches: 200 } }
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ iceServers: servers }))
+  const { worker } = await service(turn, disk)
+  assert.deepEqual(await worker.iceServers(), [])
+  assert.equal(fetch.mock.callCount(), 0)
+  ms += 1000
+  assert.deepEqual(await worker.iceServers(), servers)
+  assert.deepEqual(disk.turnUsage, { day: '2026-01-03', count: 0, fetches: 1 })
 })
 
 test('TURN timeout fails closed and does not poison subsequent requests', async t => {
@@ -157,14 +240,16 @@ test('no TURN grant means no usable room, including on join', async () => {
   await worker.create('host', '')
   assert.equal(replies.host.reason, 'relay')
   assert.equal(worker.rooms.size, 0)
-  worker.iceServers = async () => servers
-  await worker.create('host', '')
-  const { code } = replies.host
-  connect('peer')
-  worker.iceServers = async () => []
-  await worker.bind('peer', { type: 'join', code })
-  for (const id of ['host', 'peer']) assert.equal(replies[id].reason, 'relay')
-  assert.equal(worker.rooms.size, 0)
+  assert.equal(worker.turnUsage.count, 0)
+  const active = await service({ fixture: true })
+  active.connect('host')
+  await active.worker.create('host', '')
+  const { code } = active.replies.host
+  active.connect('peer')
+  active.worker.iceServers = async () => []
+  await active.worker.bind('peer', { type: 'join', code })
+  for (const id of ['host', 'peer']) assert.equal(active.replies[id].reason, 'relay')
+  assert.equal(active.worker.rooms.size, 0)
 })
 
 test('legacy pairing and non-relay candidates are refused before forwarding', async () => {

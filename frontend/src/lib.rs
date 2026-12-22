@@ -263,7 +263,11 @@ fn App() -> impl IntoView {
                 <div class="feedback" aria-live="polite">
                     {[upload, download].into_iter().map(|state| view! {
                         <label hidden=move || state.get().is_empty()>
-                            {move || lang.get().status(&state.get())}
+                            {move || if paused() {
+                                lang.get().choose("传输已暂停", "Transfer paused").to_owned()
+                            } else {
+                                lang.get().status(&state.get())
+                            }}
                             <progress max="100" value=move || state.get().split_once(':')
                                 .and_then(|(_, n)| n.strip_suffix('%').map(str::to_owned))></progress>
                         </label>

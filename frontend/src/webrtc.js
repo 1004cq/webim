@@ -49,6 +49,9 @@ export function disconnect(reason = '') {
   // Only an explicit user cancellation should revoke a pending ticket.
   if (!reason && !s.ready) signal(s, { type: 'leave', code: s.code })
   current = null
+  s.wakeUpload?.()
+  clearTimeout(s.sending?.timer)
+  s.sending = null
   if (reason !== 'superseded') clearSession(s)
   stopTimers(s)
   s.ws?.close()
@@ -131,6 +134,8 @@ function openSocket(s) {
     const attempt = ++s.attempt
     saveSession(s)
     const auth = s.token ? { type: 'resume', token: s.token, nextToken: s.nextToken } : { type: 'join', claim: s.claim }
+    // A discarded page has no ICE credentials. Never persist them in the ticket.
+    if (s.token && s.iceServers?.length) auth.reuseIce = true
     signal(s, { ...auth, code: s.code, instance, attempt, transport })
   }
   ws.onclose = () => {
@@ -287,7 +292,7 @@ async function receiveSignal(s, data) {
     clearTimeout(s.watch)
     // Only accept authenticated Cloudflare TURN entries. No static ICE
     // configuration or saved preference may relax this on resume.
-    s.iceServers = cloudflareServers(data.iceServers)
+    s.iceServers = cloudflareServers(data.reuseIce === true ? s.iceServers : data.iceServers)
     if (!s.iceServers.length) return relayFailed(s)
     s.notify('network', data.type === 'created' ? 'waiting' : 'relaying')
     s.bound = true
@@ -457,6 +462,7 @@ function setupPeer(s) {
     else restart(s)
   }
   pc.onconnectionstatechange = () => {
+    if (!active()) return
     if (['failed', 'closed'].includes(pc.connectionState)) return lost()
     if (s.ready) updateNetwork(s)
     else if (pc.connectionState === 'connected') s.notify('network', 'securing')
@@ -519,6 +525,16 @@ function receiveControl(s, text) {
     s.unlocked = true
     return s.notify('verification', 'unlocked')
   }
+  // Receipt IDs travel only inside authenticated file and control frames.
+  // Ignore a late receipt after timeout. It cannot confirm a later file.
+  if (s.unlocked && /^file-received:[A-Za-z0-9_-]{32}$/.test(text)) {
+    const upload = s.sending
+    if (!upload?.timer || text !== 'file-received:' + upload.receipt) return
+    clearTimeout(upload.timer)
+    showFile(s, upload.file, upload.file.name, true, upload.ttl)
+    s.sending = null
+    return s.notify('upload', '')
+  }
   // Reject duplicates, out-of-order confirmations and unknown commands.
   throw Error()
 }
@@ -557,6 +573,7 @@ function updateNetwork(s) {
   if (connected) {
     clearTimeout(s.lossTimer)
     s.lossTimer = null
+    s.wakeUpload?.()
   } else {
     s.lossTimer ??= setTimeout(() => {
       if (current === s && s.interrupted) disconnect('lost')
@@ -578,7 +595,7 @@ function confirmKeys(s) {
     s.localVerified = s.peerVerified = s.unlocked = false
     s.early = []
     signal(s, { type: 'complete', epoch: s.epoch, code: s.code })
-    s.token = s.nextToken = s.claim = undefined
+    s.token = s.nextToken = s.claim = s.iceServers = undefined
     updateNetwork(s)
     s.notify('ready', s.fingerprint)
     s.ws?.close()
@@ -614,16 +631,20 @@ export function send_text() {
   }
 }
 
-function waitForDrain(channel) {
-  if (channel.readyState !== 'open') throw Error()
-  return new Promise((resolve, reject) => {
-    const done = () => {
-      channel.removeEventListener('bufferedamountlow', done)
-      channel.removeEventListener('close', done)
-      channel.readyState === 'open' ? resolve() : reject()
+// An open DataChannel can still buffer data during ICE loss. Wait before
+// sealing the next frame so a pause never advances or replays a ratchet step.
+function waitForUpload(s, channel) {
+  if (current !== s || channel.readyState !== 'open') throw Error()
+  return new Promise(resolve => {
+    const wake = () => {
+      channel.removeEventListener('bufferedamountlow', wake)
+      channel.removeEventListener('close', wake)
+      s.wakeUpload = null
+      resolve()
     }
-    channel.addEventListener('bufferedamountlow', done)
-    channel.addEventListener('close', done)
+    s.wakeUpload = wake
+    channel.addEventListener('close', wake)
+    if (!s.interrupted) channel.addEventListener('bufferedamountlow', wake)
   })
 }
 
@@ -644,7 +665,6 @@ export async function send_file() {
   input.value = ''
   if (!s?.unlocked || s.interrupted || !file || s.sending) return
   if (file.size > LIMIT) return s.notify('error', 'limit')
-  s.sending = true
   s.notify('error', '')
   s.notify('upload', 'sending')
   try {
@@ -652,23 +672,31 @@ export async function send_file() {
     const ttl = Number($('expiry').value)
     const channel = s.channels[FILE]
     const report = progress(s, 'upload', size)
-    if (channel.bufferedAmount > HIGH_WATER) await waitForDrain(channel)
-    send(s, FILE, encoder.encode(JSON.stringify({ name, size, type, ttl })))
+    const receipt = randomId()
+    const upload = (s.sending = { file, ttl, receipt })
+    while (s.interrupted || channel.bufferedAmount > HIGH_WATER) await waitForUpload(s, channel)
+    send(s, FILE, encoder.encode(JSON.stringify({ name, size, type, ttl, receipt })))
     // Batch disk reads only. Each ordered frame still advances its own
     // ratchet exactly once and has room for the 32-byte DH header and 16-byte tag.
     for (let offset = 0; offset < size; offset += READ_SIZE) {
       const batch = new Uint8Array(await file.slice(offset, offset + READ_SIZE).arrayBuffer())
       if (batch.length !== Math.min(size - offset, READ_SIZE)) throw Error()
       for (let i = 0; i < batch.length; i += CHUNK) {
-        if (channel.bufferedAmount > HIGH_WATER) await waitForDrain(channel)
+        while (s.interrupted || channel.bufferedAmount > HIGH_WATER) await waitForUpload(s, channel)
         const part = batch.subarray(i, i + CHUNK)
         send(s, FILE, part)
-        report(offset + i + part.length)
+        const queued = offset + i + part.length
+        if (queued < size) report(queued)
       }
     }
-    showFile(s, file, name, true, ttl)
-    s.notify('upload', '')
-    s.sending = false
+    // Successful send() only means queued locally, including for empty files.
+    s.notify('upload', 'awaiting_receipt')
+    upload.timer = setTimeout(() => {
+      if (current !== s || s.sending !== upload) return
+      s.sending = null
+      s.notify('upload', '')
+      s.notify('error', 'unconfirmed')
+    }, 60000)
   } catch {
     if (current === s) disconnect('interrupted')
   }
@@ -676,9 +704,10 @@ export async function send_file() {
 
 function receiveFile(s, bytes) {
   if (!s.incoming) {
-    const { name, size, type, ttl } = JSON.parse(decoder.decode(bytes))
+    const { name, size, type, ttl, receipt } = JSON.parse(decoder.decode(bytes))
     if (
       !TTL.includes(ttl) ||
+      (receipt !== undefined && (typeof receipt !== 'string' || !/^[A-Za-z0-9_-]{32}$/.test(receipt))) ||
       typeof name !== 'string' ||
       typeof type !== 'string' ||
       !Number.isSafeInteger(size) ||
@@ -686,7 +715,7 @@ function receiveFile(s, bytes) {
       size > LIMIT
     )
       throw Error()
-    s.incoming = { name, size, type, ttl, parts: [], received: 0, report: progress(s, 'download', size) }
+    s.incoming = { name, size, type, ttl, receipt, parts: [], received: 0, report: progress(s, 'download', size) }
   } else {
     const f = s.incoming
     if (bytes.length !== Math.min(f.size - f.received, CHUNK)) throw Error()
@@ -698,6 +727,8 @@ function receiveFile(s, bytes) {
     showFile(s, new Blob(f.parts, { type: f.type }), f.name, false, f.ttl)
     s.incoming = null
     s.notify('download', '')
+    // Older senders do not request or understand receipts.
+    if (f.receipt) send(s, CONTROL, encoder.encode('file-received:' + f.receipt))
   } else f.report(f.received)
 }
 

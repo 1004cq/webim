@@ -27,7 +27,7 @@ jobs:
       - run: cd signaling && npm ci --ignore-scripts && node --test handler.test.js
       - run: bash scripts/amplify-build.sh
         env:
-          WEBIM_SIGNAL_URL: wss://webim.cq.je/signal
+          WEBIM_SIGNAL_URL: wss://signal.cq.je/signal
       - run: |
           python3 -m pip install --user --break-system-packages PyYAML==6.0.3
           python3 tests/deployment.py LaunchSettings.test_amplify LaunchSettings.test_pages_headers LaunchSettings.test_release_scripts

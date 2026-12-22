@@ -87,6 +87,11 @@ impl Language {
             "busy" => self.choose("请稍后再发送", "Please wait before sending again."),
             "limit" => self.choose("文件不能超过 64 MiB", "Files must be 64 MiB or smaller."),
             "sending" => self.choose("正在发送…", "Sending…"),
+            "awaiting_receipt" => self.choose("等待对方接收…", "Waiting for receipt…"),
+            "unconfirmed" => self.choose(
+                "未收到文件回执，请向对方确认。",
+                "No file receipt. Check with the other person.",
+            ),
             "interrupted" => self.choose(
                 "传输中断，请重新连接",
                 "Transfer interrupted. Reconnect to try again.",
