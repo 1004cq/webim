@@ -10,7 +10,7 @@
   "dependencies": {
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1190.0",
     "@aws-sdk/client-dynamodb": "^3.1190.0",
-    "@aws-sdk/lib-dynamodb": "^3.1190.0"
+    "@aws-sdk/lib-dynamodb": "^3.1194.0"
   },
   "devDependencies": {
     "serve-handler": "^6.1.8",
